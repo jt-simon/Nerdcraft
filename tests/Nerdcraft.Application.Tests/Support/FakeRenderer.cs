@@ -51,10 +51,13 @@ public sealed class FakeRenderer : IRenderer
     /// <summary>Direction the camera looked in at each <see cref="BeginFrame"/>.</summary>
     public List<Vector3> CameraForwards { get; } = [];
 
+    public List<CameraView> Cameras { get; } = [];
+
     public List<DistanceFog> FogRanges { get; } = [];
 
     public void BeginFrame(CameraView camera, Color clearColor, DistanceFog fog)
     {
+        Cameras.Add(camera);
         CameraForwards.Add(Vector3.Normalize(camera.Target - camera.Position));
         FogRanges.Add(fog);
     }

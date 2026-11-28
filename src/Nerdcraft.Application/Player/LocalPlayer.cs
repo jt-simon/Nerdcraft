@@ -27,16 +27,34 @@ public sealed class LocalPlayer
     private const float DoubleTapSeconds = 0.3f;
     private const int MaxTicksPerFrame = 5;
     private const float TickSeconds = 1f / PlayerMovement.TicksPerSecond;
+    private const float BobCycleBlocks = 2.8f;
+    private const float WalkBlocksPerTick = 0.22f;
+    private const float MaxBobStrength = 1.3f;
+    private const float BobStrengthStep = 1f / 3f;
+    private const float BobSwayBlocks = 0.025f;
+    private const float BobDipBlocks = 0.035f;
+    private const float SprintBobBlendStep = 1f / 3f;
+    private const float SprintBobDipLag = MathF.Tau / 12f;
+    private const float SprintBobDipScale = 0.85f;
+    private const float SprintBobSwayScale = 0.80f;
 
     private readonly VoxelWorld _world;
     private readonly WorldBounds _bounds;
     private readonly PlayerAbilities _abilities;
+    private readonly bool _viewBobbing;
 
     private PlayerState _previous;
     private PlayerState _current;
     private float _yawDegrees;
     private float _pitchDegrees;
     private float _tickLeftoverSeconds;
+    private float _previousBobPhase;
+    private float _bobPhase;
+    private float _previousBobStrength;
+    private float _bobStrength;
+    private float _previousSprintBobBlend;
+    private float _sprintBobBlend;
+    private Vector3 _bobOffset;
 
     private Vector2 _move;
     private bool _jumpHeld;
@@ -56,12 +74,18 @@ public sealed class LocalPlayer
     /// <param name="bounds">The world's vertical extent.</param>
     /// <param name="abilities">What the player may do.</param>
     public LocalPlayer(PlayerState initial, VoxelWorld world, WorldBounds bounds, PlayerAbilities abilities)
+        : this(initial, world, bounds, abilities, viewBobbing: true)
+    {
+    }
+
+    internal LocalPlayer(PlayerState initial, VoxelWorld world, WorldBounds bounds, PlayerAbilities abilities, bool viewBobbing)
     {
         _previous = initial;
         _current = initial;
         _world = world;
         _bounds = bounds;
         _abilities = abilities;
+        _viewBobbing = viewBobbing;
         _yawDegrees = initial.YawDegrees;
         _pitchDegrees = Math.Clamp(initial.PitchDegrees, -MaxPitchDegrees, MaxPitchDegrees);
     }
@@ -87,9 +111,13 @@ public sealed class LocalPlayer
         }
     }
 
-    /// <summary>Eye position in world space, interpolated between the last two movement ticks.</summary>
+    /// <summary>Unbobbed eye position in world space, interpolated between the last two movement ticks.</summary>
     public Vector3 EyePosition
-        => Vector3.Lerp(_previous.EyePosition, _current.EyePosition, Math.Clamp(_tickLeftoverSeconds / TickSeconds, 0f, 1f));
+        => Vector3.Lerp(_previous.EyePosition, _current.EyePosition, TickFraction);
+
+    internal Vector3 ViewEyePosition => EyePosition + _bobOffset;
+
+    private float TickFraction => Math.Clamp(_tickLeftoverSeconds / TickSeconds, 0f, 1f);
 
     /// <summary>
     /// Applies look immediately, then runs as many movement ticks as <paramref name="deltaSeconds"/> allows (at most five;
@@ -130,6 +158,10 @@ public sealed class LocalPlayer
         }
 
         _tickLeftoverSeconds = Math.Min(_tickLeftoverSeconds, TickSeconds);
+        if (_viewBobbing)
+        {
+            UpdateBobOffset();
+        }
     }
 
     /// <summary>
@@ -149,20 +181,20 @@ public sealed class LocalPlayer
         _toggleNoclip = false;
     }
 
-    /// <summary>Builds the view description a renderer needs for the current look direction and interpolated eye position.</summary>
+    /// <summary>Builds the view from the current look direction, interpolated eye position, and grounded movement bob when enabled.</summary>
     public CameraView ToView(float fovYDegrees, float nearPlane, float farPlane)
     {
-        Vector3 eye = EyePosition;
+        Vector3 eye = ViewEyePosition;
         return new CameraView(eye, eye + Forward, Vector3.UnitY, fovYDegrees, nearPlane, farPlane);
     }
 
     /// <summary>
     /// The solid block the player is looking at within <see cref="ReachBlocks"/>, or <see langword="null"/> when there is none.
     /// Water is looked through, and the block the eye is in is ignored, so in noclip inside terrain the target is the block
-    /// ahead, not the one around the camera. The ray starts at the interpolated <see cref="EyePosition"/> along <see cref="Forward"/>,
-    /// so the result matches what <see cref="ToView"/> renders.
+    /// ahead, not the one around the camera. The ray uses the same eye position and direction as <see cref="ToView"/>, including
+    /// grounded movement bob.
     /// </summary>
-    public RaycastHit? Target() => VoxelRaycast.Cast(_world, EyePosition, Forward, ReachBlocks, ignoreStartBlock: true);
+    public RaycastHit? Target() => VoxelRaycast.Cast(_world, ViewEyePosition, Forward, ReachBlocks, ignoreStartBlock: true);
 
     private void Tick()
     {
@@ -180,5 +212,56 @@ public sealed class LocalPlayer
 
         _previous = _current;
         _current = PlayerMovement.Tick(_current, command, _world, _bounds, _abilities);
+
+        if (_viewBobbing)
+        {
+            TickBob();
+        }
+    }
+
+    private void TickBob()
+    {
+        _previousBobPhase = _bobPhase;
+        _previousBobStrength = _bobStrength;
+        _previousSprintBobBlend = _sprintBobBlend;
+        float travel = 0f;
+        if (_previous.OnGround && _current.OnGround
+            && !_previous.InLiquid && !_current.InLiquid && !_previous.Flying && !_current.Flying)
+        {
+            Vector3 displacement = _current.Position - _previous.Position;
+            travel = new Vector2(displacement.X, displacement.Z).Length();
+            _bobPhase += travel * (MathF.Tau / BobCycleBlocks);
+            if (_bobPhase >= MathF.Tau)
+            {
+                // Wrap both samples together so interpolation still follows the step forward.
+                _bobPhase -= MathF.Tau;
+                _previousBobPhase -= MathF.Tau;
+            }
+        }
+
+        float target = MathF.Min(travel / WalkBlocksPerTick, MaxBobStrength);
+        _bobStrength = Math.Clamp(target, _bobStrength - BobStrengthStep, _bobStrength + BobStrengthStep);
+
+        float sprintTarget = _current.Sprinting && travel > 0f ? 1f : 0f;
+        _sprintBobBlend = Math.Clamp(sprintTarget, _sprintBobBlend - SprintBobBlendStep, _sprintBobBlend + SprintBobBlendStep);
+    }
+
+    private void UpdateBobOffset()
+    {
+        float fraction = TickFraction;
+        float strength = float.Lerp(_previousBobStrength, _bobStrength, fraction);
+        if (strength == 0f)
+        {
+            _bobOffset = Vector3.Zero;
+            return;
+        }
+
+        float phase = float.Lerp(_previousBobPhase, _bobPhase, fraction);
+        float sprintBlend = float.Lerp(_previousSprintBobBlend, _sprintBobBlend, fraction);
+        float sway = BobSwayBlocks * strength * float.Lerp(1f, SprintBobSwayScale, sprintBlend) * MathF.Sin(phase);
+        float dipWave = MathF.Sin(phase - (SprintBobDipLag * sprintBlend));
+        float dip = BobDipBlocks * strength * float.Lerp(1f, SprintBobDipScale, sprintBlend) * dipWave * dipWave;
+        (float sinYaw, float cosYaw) = MathF.SinCos(_yawDegrees * (MathF.PI / 180f));
+        _bobOffset = new Vector3(cosYaw * sway, -dip, sinYaw * sway);
     }
 }

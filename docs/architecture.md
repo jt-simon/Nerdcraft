@@ -43,7 +43,8 @@ nearest with `IRenderer.DrawTranslucentMesh`, which blends and does not write de
 translucent is a presentation choice, so it lives in `BlockPalette`, not in the domain.
 
 Targeting is decided in Application (`LocalPlayer.Target` casts from the eye through `VoxelRaycast`, skipping water, within
-5 blocks). The renderer only draws what it is handed: `IRenderer.DrawBoxOutline` for the targeted block and the
+5 blocks). Walking view bob is interpolated in `LocalPlayer`. The rendered camera, targeting ray, and block reach check share
+the bobbed eye position, while chunk loading uses the unbobbed eye. The renderer draws the targeted block outline and the
 `HudView` (crosshair and hotbar) given to `EndFrame`.
 
 The host supplies simulation and elapsed UI deltas to `NerdcraftGame.Update`. The Desktop host caps the

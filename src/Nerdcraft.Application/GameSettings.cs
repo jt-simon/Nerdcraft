@@ -43,6 +43,9 @@ public sealed record GameSettings
     /// <summary>Vertical field of view of the camera, in degrees. Greater than 0 and less than 180.</summary>
     public float FovYDegrees { get; init; } = 70f;
 
+    /// <summary>Whether the camera bobs and sways during grounded movement.</summary>
+    public bool ViewBobbing { get; init; } = true;
+
     /// <summary>
     /// Real seconds between saves of edited chunks to the chunk store, counted on the uncapped UI time so it also runs while
     /// paused. Greater than 0. Has no effect without a store.
