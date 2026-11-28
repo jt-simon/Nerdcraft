@@ -257,6 +257,49 @@ public class NerdcraftGameTests
     }
 
     [Fact]
+    public void Render_WalkingWithViewBobbingDisabled_KeepsCameraAtUnbobbedEye()
+    {
+        VoxelWorld world = new();
+        (NerdcraftGame game, FakeRenderer renderer) = CreateWalkingGame(world, viewBobbing: false);
+
+        Vector3 eye = Assert.IsType<DebugOverlay>(renderer.DebugOverlays[^1]).CameraPosition;
+        Assert.True(eye.Z < 8.5f);
+        Assert.Equal(eye, renderer.Cameras[^1].Position);
+    }
+
+    [Fact]
+    public void Render_WalkingWhileAimingAtBlockEdge_OutlineAndBreakFollowCameraRay()
+    {
+        VoxelWorld world = new();
+        (NerdcraftGame game, FakeRenderer renderer) = CreateWalkingGame(world, viewBobbing: true);
+        Vector3 eye = Assert.IsType<DebugOverlay>(renderer.DebugOverlays[^1]).CameraPosition;
+        Vector3 bobbedEye = renderer.Cameras[^1].Position;
+        Assert.True(bobbedEye.Y < eye.Y);
+        BlockPosition lower = new(8, 8, 4);
+        BlockPosition upper = new(8, 9, 4);
+        world.SetBlock(lower, BlockTypes.Stone);
+        world.SetBlock(upper, BlockTypes.Stone);
+
+        // Aim between the two blocks so the unbobbed ray hits the upper one and the rendered ray hits the lower one.
+        float pitch = MathF.Atan2(upper.Y - ((eye.Y + bobbedEye.Y) / 2f), eye.Z - (lower.Z + 1)) * (180f / MathF.PI);
+        game.Update(new InputState(Vector2.Zero, new Vector2(0f, -10f * pitch), false, false), 0f);
+        renderer.Outlines.Clear();
+        game.Render(renderer);
+
+        CameraView camera = renderer.Cameras[^1];
+        Vector3 forward = Vector3.Normalize(camera.Target - camera.Position);
+        Assert.Equal(upper, VoxelRaycast.Cast(world, eye, forward, LocalPlayer.ReachBlocks)?.Block);
+        Assert.Equal(lower, VoxelRaycast.Cast(world, camera.Position, forward, LocalPlayer.ReachBlocks)?.Block);
+        Vector3 outlined = Assert.Single(renderer.Outlines).Min;
+        Assert.Equal(new Vector3(lower.X, lower.Y, lower.Z), Vector3.Round(outlined));
+
+        game.Update(default(InputState) with { Break = true }, 0f);
+
+        Assert.Equal(BlockId.Air, world.GetBlock(lower));
+        Assert.Equal(BlockTypes.Stone, world.GetBlock(upper));
+    }
+
+    [Fact]
     public void Render_Paused_HidesOutlineAndCrosshair()
     {
         (NerdcraftGame game, FakeRenderer renderer) = CreateTargetingGame();
@@ -364,6 +407,22 @@ public class NerdcraftGameTests
         };
         InlineChunkWorkQueue queue = new(new HalfSlabGenerator(), new CulledChunkMesher());
         return (new NerdcraftGame(settings, queue, new VoxelWorld(), spawnHeight: 100f), new FakeRenderer());
+    }
+
+    private static (NerdcraftGame Game, FakeRenderer Renderer) CreateWalkingGame(VoxelWorld world, bool viewBobbing)
+    {
+        GameSettings settings = new() { RenderDistance = 1, Bounds = TestWorlds.OneRow, ViewBobbing = viewBobbing };
+        InlineChunkWorkQueue queue = new(new HalfSlabGenerator(), new CulledChunkMesher());
+        NerdcraftGame game = new(settings, queue, world, spawnHeight: 8f);
+        FakeRenderer renderer = new();
+        game.Update(ToggleDebug, 0f);
+        for (int i = 0; i < 10; i++)
+        {
+            game.Update(new InputState(Vector2.UnitY, Vector2.Zero, false, false), 0.05f);
+        }
+
+        game.Render(renderer);
+        return (game, renderer);
     }
 
     private static GameSettings Invalid(string settingName) => settingName switch

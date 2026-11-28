@@ -66,7 +66,8 @@ public sealed class NerdcraftGame : IAsyncDisposable
         _workQueue = workQueue as IAsyncDisposable;
         _streamer = new ChunkStreamer(world, workQueue, settings, store);
         _player = new LocalPlayer(
-            PlayerState.Spawn(new Vector3(8.5f, spawnHeight, 8.5f)), world, settings.Bounds, new PlayerAbilities(CanFly: true, CanNoclip: true));
+            PlayerState.Spawn(new Vector3(8.5f, spawnHeight, 8.5f)), world, settings.Bounds,
+            new PlayerAbilities(CanFly: true, CanNoclip: true), settings.ViewBobbing);
         _interactor = new BlockInteractor(world);
         _farPlane = (settings.RenderDistance + 1) * Chunk.Size * 1.5f;
 

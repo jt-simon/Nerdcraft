@@ -116,7 +116,7 @@ public sealed class BlockInteractor(VoxelWorld world)
             action = new BlockAction(BlockActionKind.Place, cell, Inventory.SelectedSlot);
         }
 
-        BlockActionResult result = BlockInteraction.Apply(world, Inventory, player.EyePosition, [player.State.Bounds], action);
+        BlockActionResult result = BlockInteraction.Apply(world, Inventory, player.ViewEyePosition, [player.State.Bounds], action);
         if (result == BlockActionResult.Applied)
         {
             _cooldown = RepeatSeconds;
