@@ -8,6 +8,8 @@ contain breaking changes.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-29
+
 ### Added
 
 - Releases come with ready-to-run downloads for 64-bit Linux (an AppImage or a `.tar.gz`) and Windows, with SHA-256 checksums, and a GitHub build attestation for releases made while the repository is public. .NET does not need to be installed; the README lists what Linux still needs.
@@ -140,6 +142,7 @@ contain breaking changes.
 - Continuous integration, CodeQL and Dependabot workflows.
 - README, architecture docs, contributing guide, security policy and agent instructions.
 
-[Unreleased]: https://github.com/jt-simon/Nerdcraft/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/jt-simon/Nerdcraft/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/jt-simon/Nerdcraft/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/jt-simon/Nerdcraft/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/jt-simon/Nerdcraft/releases/tag/v0.1.0
