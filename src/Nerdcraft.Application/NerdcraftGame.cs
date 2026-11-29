@@ -36,6 +36,7 @@ public sealed class NerdcraftGame : IAsyncDisposable
     private const float OutlineMargin = 0.002f;
 
     private readonly GameSettings _settings;
+    private readonly VoxelWorld _world;
     private readonly LocalPlayer _player;
     private readonly BlockInteractor _interactor;
     private readonly ChunkStreamer _streamer;
@@ -63,6 +64,7 @@ public sealed class NerdcraftGame : IAsyncDisposable
     {
         settings.Validate();
         _settings = settings;
+        _world = world;
         _workQueue = workQueue as IAsyncDisposable;
         _streamer = new ChunkStreamer(world, workQueue, settings, store);
         _player = new LocalPlayer(
@@ -211,8 +213,10 @@ public sealed class NerdcraftGame : IAsyncDisposable
 
         renderer.BeginFrame(view, SkyColor, _distanceFog);
         DrawStats stats = _streamer.Draw(renderer, frustum, view.Position, countMeshedChunks: _showDebug);
+        string? targetName = null;
         if (!IsPaused && _player.Target() is { } hit)
         {
+            targetName = BlockPalette.GetDisplayName(_world.GetBlock(hit.Block));
             Vector3 corner = new(hit.Block.X, hit.Block.Y, hit.Block.Z);
             renderer.DrawBoxOutline(
                 new Aabb(corner - new Vector3(OutlineMargin), corner + Vector3.One + new Vector3(OutlineMargin)), OutlineColor);
@@ -220,7 +224,7 @@ public sealed class NerdcraftGame : IAsyncDisposable
 
         renderer.EndFrame(
             Hud.Layout(_screenSize, _interactor.Inventory, crosshair: !IsPaused, _interactor.HoverText, _interactor.HoverTimer),
-            _showDebug ? new DebugOverlay(_player.EyePosition, stats) : null,
+            _showDebug ? new DebugOverlay(_player.EyePosition, stats, targetName) : null,
             IsPaused ? PauseMenu.Layout(_screenSize, _pointer) : null);
         StreamingMetrics.RecordElapsed(DrawTime, drawStarted);
     }

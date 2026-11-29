@@ -265,7 +265,7 @@ public sealed unsafe class RaylibRenderer : IRenderer, IDisposable
     /// <remarks>
     /// Draws two short bars centered on the screen when the HUD's crosshair is set, then the hotbar: each slot a dark box with
     /// a white border (thicker when selected), an inset picture of the block's texture and its count when above one. Draws the FPS counter,
-    /// camera position, chunks drawn / meshed and vertices drawn (in millions) when
+    /// camera position, chunks drawn / meshed, vertices drawn (in millions) and the targeted block's name, if any, when
     /// <paramref name="debug"/> is set. When <paramref name="menu"/> is set, dims the frame and draws each button
     /// with its label centered.
     /// </remarks>
@@ -287,6 +287,10 @@ public sealed unsafe class RaylibRenderer : IRenderer, IDisposable
             Raylib_cs.Raylib.DrawText(
                 $"Chunks: {overlay.Stats.ChunksDrawn} / {overlay.Stats.ChunksMeshed}  Verts: {overlay.Stats.VerticesDrawn / 1_000_000d:F2}M",
                 10, 58, 20, Color.White);
+            if (overlay.TargetBlock is { } target)
+            {
+                Raylib_cs.Raylib.DrawText($"Looking at: {target}", 10, 82, 20, Color.White);
+            }
         }
 
         if (menu is { } pause)
