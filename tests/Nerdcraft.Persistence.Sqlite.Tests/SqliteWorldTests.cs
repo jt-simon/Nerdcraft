@@ -124,6 +124,28 @@ public sealed class SqliteWorldTests : IDisposable
         Assert.Equal(good, Assert.Single(Directory.GetFiles(backups)));
     }
 
+    [Theory]
+    [InlineData("dusk")]
+    [InlineData("9223372036854775807")] // A number, but the clock would overflow as soon as it advanced.
+    public async Task Open_UnusableTime_ThrowsNamingTheNewestBackupAndWritesNoBackup(string stored)
+    {
+        FakeClock clock = new(new DateTimeOffset(2026, 1, 1, 12, 0, 0, TimeSpan.Zero));
+        await (await OpenWorldAsync(_directory.Path, 1, Bounds, clock)).DisposeAsync();
+        clock.Advance(TimeSpan.FromHours(25));
+        await (await OpenWorldAsync(_directory.Path, 1, Bounds, clock)).DisposeAsync();
+        string backups = Path.Combine(_directory.Path, "backups");
+        string good = Assert.Single(Directory.GetFiles(backups));
+        Execute($"INSERT INTO world_meta(key, value) VALUES('time_ticks', '{stored}')");
+        clock.Advance(TimeSpan.FromHours(25));
+
+        InvalidDataException exception = await Assert.ThrowsAsync<InvalidDataException>(
+            () => OpenWorldAsync(_directory.Path, 1, Bounds, clock));
+
+        Assert.Contains($"'{stored}'", exception.Message);
+        Assert.Contains(good, exception.Message);
+        Assert.Equal(good, Assert.Single(Directory.GetFiles(backups)));
+    }
+
     [Fact]
     public async Task Save_Player_CommitsEarlierEditsWithItAndHoldsLaterOnes()
     {
@@ -177,6 +199,46 @@ public sealed class SqliteWorldTests : IDisposable
         await world.DisposeAsync();
 
         Assert.Equal("1", Scalar("SELECT count(*) FROM chunks"));
+    }
+
+    [Fact]
+    public async Task Clock_SavedThenWorldReopened_LoadReturnsTheLatestSave()
+    {
+        SqliteWorld world = await OpenWorldAsync(_directory.Path, 1, Bounds);
+        Assert.Null(world.Clock.Load());
+        world.Clock.Save(new WorldTime(100));
+        world.Clock.Save(new WorldTime(30000));
+        Assert.Equal(new WorldTime(30000), world.Clock.Load()); // Whether or not it has been written yet.
+        await world.DisposeAsync();
+
+        await using SqliteWorld reopened = await OpenWorldAsync(_directory.Path, 1, Bounds);
+
+        Assert.Equal(new WorldTime(30000), reopened.Clock.Load());
+    }
+
+    // A clock write is not a chunk write, even though chunk edits share the queue.
+    [Fact]
+    public async Task Clock_SavedBetweenEditsAndPlayer_IsCommittedWithThem()
+    {
+        await using SqliteWorld world = await OpenWorldAsync(_directory.Path, 1, Bounds);
+        world.Players.Load("local");
+        world.Chunks(0).Save(new ChunkPosition(1, 0, 0), Enumerable.Repeat(BlockTypes.Stone, Chunk.Volume).ToArray());
+        world.Clock.Save(new WorldTime(100));
+        world.Players.Save("local", SamplePlayer());
+
+        await WaitUntilAsync(() => Scalar("SELECT count(*) FROM players") == "1");
+
+        Assert.Equal("1", Scalar("SELECT count(*) FROM chunks"));
+        Assert.Equal("100", Scalar("SELECT value FROM world_meta WHERE key = 'time_ticks'"));
+    }
+
+    [Fact]
+    public async Task Clock_UnreadableValue_ThrowsInvalidData()
+    {
+        await using SqliteWorld world = await OpenWorldAsync(_directory.Path, 1, Bounds);
+        Execute("INSERT INTO world_meta(key, value) VALUES('time_ticks', 'dusk')");
+
+        Assert.Throws<InvalidDataException>(() => world.Clock.Load());
     }
 
     [Fact]

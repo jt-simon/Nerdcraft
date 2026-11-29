@@ -76,7 +76,7 @@ public sealed class SqliteWorld : IAsyncDisposable
     /// <param name="cancellationToken">Abandons the open; the world is left closed and unlocked.</param>
     /// <exception cref="IOException">Another process has the world open.</exception>
     /// <exception cref="UnauthorizedAccessException">The directory or its files cannot be accessed.</exception>
-    /// <exception cref="InvalidDataException">The directory holds a database that is not a Nerdcraft world or cannot be read, is from a newer version, or is corrupt, including a saved player or a world setting that cannot be read or used.</exception>
+    /// <exception cref="InvalidDataException">The directory holds a database that is not a Nerdcraft world or cannot be read, is from a newer version, or is corrupt, including a saved player, saved time or world setting that cannot be read or used.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
     public static Task<SqliteWorld> OpenAsync(
         string directory, int seed, WorldBounds bounds, TimeProvider? timeProvider = null, CancellationToken cancellationToken = default)
@@ -91,7 +91,7 @@ public sealed class SqliteWorld : IAsyncDisposable
     /// <param name="cancellationToken">Abandons the open; the world is left closed and unlocked.</param>
     /// <exception cref="IOException">There is no world in the directory, or another process has it open.</exception>
     /// <exception cref="UnauthorizedAccessException">The directory or its files cannot be accessed.</exception>
-    /// <exception cref="InvalidDataException">The directory holds a database that is not a Nerdcraft world or cannot be read, is from a newer version, or is corrupt, including a saved player or a world setting that cannot be read or used.</exception>
+    /// <exception cref="InvalidDataException">The directory holds a database that is not a Nerdcraft world or cannot be read, is from a newer version, or is corrupt, including a saved player, saved time or world setting that cannot be read or used.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
     public static Task<SqliteWorld> OpenExistingAsync(
         string directory, TimeProvider? timeProvider = null, CancellationToken cancellationToken = default)
@@ -199,6 +199,7 @@ public sealed class SqliteWorld : IAsyncDisposable
 
                 // Before any backup: backups of a world that cannot be played would push the good ones out.
                 VerifyPlayers(writer, backupDirectory);
+                VerifyTime(writer, backupDirectory);
                 cancellationToken.ThrowIfCancellationRequested();
 
                 seed = RequiredNumber(writer, WorldMeta.Seed);
@@ -241,6 +242,12 @@ public sealed class SqliteWorld : IAsyncDisposable
     /// so save a player after saving edited chunks. See <see cref="IPlayerStore.Save"/>.
     /// </summary>
     public IPlayerStore Players => _store.Players;
+
+    /// <summary>
+    /// The clock of this world, stored in its database. Valid until this world is disposed. While the player store is in use, a
+    /// saved time is written together with the next player save, or on dispose. See <see cref="IWorldClockStore.Save"/>.
+    /// </summary>
+    public IWorldClockStore Clock => _store.Clock;
 
     /// <summary>
     /// Commits every queued save, stops the writer, gives a running backup up to two seconds to finish (then abandons it), empties the write-ahead log, marks the shutdown clean (unless a read failed, so the next open checks the file) and
@@ -356,13 +363,28 @@ public sealed class SqliteWorld : IAsyncDisposable
             }
             catch (InvalidDataException exception)
             {
-                string? newest = SqliteMaintenance.NewestBackup(backupDirectory);
-                throw new InvalidDataException(
-                    $"The saved player '{id}' is unreadable: {exception.Message} "
-                    + (newest is null ? "There is no backup." : $"The newest backup is {newest}."),
-                    exception);
+                throw WithNewestBackup($"The saved player '{id}' is unreadable: {exception.Message}", backupDirectory, exception);
             }
         }
+    }
+
+    private static void VerifyTime(SqliteConnection connection, string backupDirectory)
+    {
+        try
+        {
+            SqliteChunkStore.ReadStoredTime(connection);
+        }
+        catch (InvalidDataException exception)
+        {
+            throw WithNewestBackup(exception.Message, backupDirectory, exception);
+        }
+    }
+
+    private static InvalidDataException WithNewestBackup(string problem, string backupDirectory, Exception cause)
+    {
+        string? newest = SqliteMaintenance.NewestBackup(backupDirectory);
+        return new InvalidDataException(
+            $"{problem} " + (newest is null ? "There is no backup." : $"The newest backup is {newest}."), cause);
     }
 
     // All in one transaction, so an interrupted upgrade leaves the old format, to be upgraded on the next open.

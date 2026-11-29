@@ -33,7 +33,8 @@ menu closes the game.
 
 Your world is saved automatically (every few seconds and on quit) in its own folder under `~/.local/share/Nerdcraft/worlds`
 on Linux (`%LOCALAPPDATA%\Nerdcraft\worlds` on Windows). That includes where you are, where you are looking, flight and
-noclip, and your hotbar with the selected slot, all kept per world.
+noclip, your hotbar with the selected slot, and the time of day, all kept per world. A day and night last 20 minutes
+of play.
 
 If the game keeps failing where you left off, start it at spawn with your hotbar intact:
 `dotnet run --project src/Nerdcraft.Desktop -- --respawn` (or pass `--respawn` to a published build).

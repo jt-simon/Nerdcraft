@@ -23,11 +23,20 @@ public interface IRenderer
     /// <summary>Frees the GPU resources behind <paramref name="handle"/>. The handle must not be used afterwards.</summary>
     void ReleaseMesh(MeshHandle handle);
 
-    /// <summary>Starts a frame and sets up the camera and distance fog. Call once before any <see cref="DrawMesh"/>.</summary>
+    /// <summary>
+    /// Starts a frame: sets up the camera and distance fog, clears the target to <see cref="SkyView.SkyColor"/> and draws the sky.
+    /// Call once before any <see cref="DrawMesh"/>.
+    /// </summary>
+    /// <remarks>
+    /// The sky is the stars, at <see cref="SkyView.StarOpacity"/>, which turn with the sun; the sun toward
+    /// <see cref="SkyView.SunDirection"/>; and the moon opposite it. It stays centered on the camera and behind every world mesh.
+    /// World meshes drawn in the frame are lit per vertex by the larger of the skylight times <see cref="SkyView.Daylight"/> and
+    /// the block light (<see cref="MeshData.Light"/>). Surfaces with no light stay dimly visible.
+    /// </remarks>
     /// <param name="camera">The view and clip planes for the frame.</param>
-    /// <param name="clearColor">Color used to clear the target and tint distant world meshes.</param>
-    /// <param name="fog">Horizontal distances from the camera in world blocks at which world meshes start and finish fading toward <paramref name="clearColor"/>.</param>
-    void BeginFrame(CameraView camera, Color clearColor, DistanceFog fog);
+    /// <param name="sky">The sky and daylight of the frame.</param>
+    /// <param name="fog">Horizontal distances from the camera in world blocks at which world meshes start and finish fading toward <see cref="SkyView.SkyColor"/>.</param>
+    void BeginFrame(CameraView camera, SkyView sky, DistanceFog fog);
 
     /// <summary>Draws an uploaded mesh. Valid only between <see cref="BeginFrame"/> and <see cref="EndFrame"/>.</summary>
     /// <param name="handle">A handle from <see cref="UploadMesh"/>.</param>
