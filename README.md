@@ -15,6 +15,16 @@ Requires the [.NET 10 SDK](https://dotnet.microsoft.com/download).
 dotnet run --project src/Nerdcraft.Desktop
 ```
 
+To build a copy that runs without installing .NET, publish for `linux-x64` or `win-x64`:
+
+```bash
+dotnet publish src/Nerdcraft.Desktop -c Release -r linux-x64
+dotnet publish src/Nerdcraft.Desktop -c Release -r win-x64
+```
+
+The result is a self-contained folder in `src/Nerdcraft.Desktop/bin/Release/net10.0/<platform>/publish/`; copy the whole
+folder. It is compiled ReadyToRun for faster startup (not Native AOT).
+
 WASD move, Space jump (swim up, fly up), Shift sneak (swim down, fly down), double-tap W sprint, F toggle flight, N toggle noclip, mouse look, left button break, right button place, 1-9 / wheel hotbar, F3 debug overlay, Esc pause menu (Resume / Settings / Quit, frees the mouse; Esc also leaves Settings), F11 maximize.
 
 Your world is saved automatically (every few seconds and on quit) in `~/.local/share/Nerdcraft/worlds/default` on Linux
