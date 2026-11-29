@@ -27,9 +27,13 @@ folder. It is compiled ReadyToRun for faster startup (not Native AOT).
 
 WASD move, Space jump (swim up, fly up), Shift sneak (swim down, fly down), double-tap W sprint, F toggle flight, N toggle noclip, mouse look, left button break, right button place, 1-9 / wheel hotbar, F3 debug overlay, Esc pause menu (Resume / Settings / Quit, frees the mouse; Esc also leaves Settings), F11 maximize.
 
-Your world is saved automatically (every few seconds and on quit) in `~/.local/share/Nerdcraft/worlds/default` on Linux
-(`%LOCALAPPDATA%\Nerdcraft\worlds\default` on Windows). That includes where you are, where you are looking, flight and
-noclip, and your hotbar with the selected slot, all kept per world. Delete that folder to start a new world.
+The game starts on the world selection screen, where you can play, create, rename and delete worlds. A new world takes a
+name and a seed: a number, any text (the same text gives the same world), or nothing for a random one. **Quit** in the pause
+menu closes the game.
+
+Your world is saved automatically (every few seconds and on quit) in its own folder under `~/.local/share/Nerdcraft/worlds`
+on Linux (`%LOCALAPPDATA%\Nerdcraft\worlds` on Windows). That includes where you are, where you are looking, flight and
+noclip, and your hotbar with the selected slot, all kept per world.
 
 If the game keeps failing where you left off, start it at spawn with your hotbar intact:
 `dotnet run --project src/Nerdcraft.Desktop -- --respawn` (or pass `--respawn` to a published build).

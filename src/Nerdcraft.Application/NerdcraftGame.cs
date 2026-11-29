@@ -32,7 +32,7 @@ public sealed class NerdcraftGame : IAsyncDisposable
     private static readonly Histogram<double> UploadTime = StreamingMetrics.Meter.CreateHistogram<double>("nerdcraft.upload.duration", "ms");
     private static readonly Histogram<double> DrawTime = StreamingMetrics.Meter.CreateHistogram<double>("nerdcraft.draw.duration", "ms");
 
-    private static readonly Color SkyColor = new(135, 190, 235);
+    internal static readonly Color SkyColor = new(135, 190, 235);
     private static readonly Color OutlineColor = new(0, 0, 0, 160);
 
     // Grows the outline a little past the block so its lines do not fight the block's own faces for depth.
@@ -466,6 +466,18 @@ public sealed class NerdcraftGame : IAsyncDisposable
         _settingsSaver?.SaveIfChanged(_settings);
     }
 
+    /// <summary>
+    /// For a game that starts straight from a menu: a break or place button held now does nothing until it is released, and look
+    /// input is ignored on the next three <see cref="Update(InputState, float, float)"/> calls, because the host captures the cursor
+    /// then and the pointer jumps. Closing the pause menu does the same. Call before the first update.
+    /// </summary>
+    public void IgnoreInputFromMenu()
+    {
+        _ignoreLookFrames = 3;
+        _player.ClearPendingInput();
+        _interactor.ClearPendingInput();
+    }
+
     private void Apply(GameSettings next)
     {
         next.Validate();
@@ -480,9 +492,7 @@ public sealed class NerdcraftGame : IAsyncDisposable
         IsPaused = paused;
         if (!paused)
         {
-            _ignoreLookFrames = 3;
-            _player.ClearPendingInput();
-            _interactor.ClearPendingInput();
+            IgnoreInputFromMenu();
         }
     }
 

@@ -10,7 +10,7 @@ Dependencies point inward; project references enforce it.
 ```
 Nerdcraft.Desktop            composition root (the only place a renderer or a store meets the game)
   -> Nerdcraft.Rendering.Raylib   adapter: IRenderer + input + window for raylib
-  -> Nerdcraft.Persistence.Sqlite adapter: IChunkStore and IPlayerStore on a SQLite world file (the only project that uses SQLite or zstd)
+  -> Nerdcraft.Persistence.Sqlite adapter: IChunkStore, IPlayerStore and IWorldCatalog on SQLite world files (the only project that uses SQLite or zstd)
   -> Nerdcraft.Persistence.Json   adapter: ISettingsStore on a JSON settings file
   -> Nerdcraft.Application        use cases and ports
        -> Nerdcraft.Domain        blocks, chunks, world, terrain generation (no dependencies)
@@ -23,6 +23,9 @@ Nerdcraft.Desktop            composition root (the only place a renderer or a st
 - **Menus**: menu state, layout (`PauseMenu`, `SettingsMenu`), the values each setting steps through and hit-testing live in
   Application. A renderer only draws the `MenuView` (labels and buttons) it is handed and knows nothing about settings. Clicks
   are resolved against the same layout that is drawn. The adapter owns window concerns: capturing the cursor and F11 maximize.
+- **World selection**: at launch the host runs `WorldSelect` (`Update`, then `Render`, like the game) until the player chooses
+  a world, then opens it and creates the `NerdcraftGame`. `WorldSelectMenu` lays out its pages; text fields are menu buttons, fed
+  by `InputState.TypedText` and `Backspace`. It manages worlds through `IWorldCatalog`.
 - **Rendering.Raylib**: implements `IRenderer`, reads raylib input into `InputState`.
 - **Settings**: `GameSettings` (Application) holds the defaults and range checks, and `ISettingsStore` is the port for saving
   them. `Nerdcraft.Persistence.Json` implements it with `settings.json` in the user's configuration folder
@@ -98,8 +101,11 @@ The rules live in Domain so a future server can run exactly the code a client do
 
 ## Threading model (target: 60 FPS on old CPUs and integrated GPUs)
 
-- **The main thread owns the GPU.** Every `IRenderer` call happens inside `NerdcraftGame.Render`, on the
-  thread that calls it. Background workers never touch the renderer.
+- **The main thread owns the GPU.** Every `IRenderer` call happens inside `NerdcraftGame.Render` or `WorldSelect.Render`,
+  on the thread that calls it. Background workers never touch the renderer.
+- **The world screen never waits.** `WorldSelect` starts catalog calls and polls them, and the host polls
+  `SqliteWorld.OpenExistingAsync` while drawing the screen. While the window exists the host awaits only finished tasks, which carry on
+  without changing threads.
 - **CPU-heavy work runs on workers.** `ChunkPipeline` generates terrain and meshes chunks on up to 4 tasks
   fed by a bounded `Channel`. Terrain is generated a whole column (every chunk row at one X and Z) per job,
   so the heightmap is computed once per column. Admission also limits outstanding generation rows and meshes,
@@ -137,7 +143,7 @@ counts, result queue depth and age, and GPU time when available.
 ## Persistence
 
 `IChunkStore` (Application) is the port: `ReadColumn` for a column of chunks, `Save` for an edited chunk and `SaveGeneratedAsync`
-for fresh terrain. `Nerdcraft.Persistence.Sqlite` implements it; `SqliteWorld.OpenAsync` is called only from `Program.cs`, and the
+for fresh terrain. `Nerdcraft.Persistence.Sqlite` implements it; only `Program.cs` opens a world for play (`SqliteWorld.OpenExistingAsync`), and the
 host passes `world.Chunks(0)` (dimension 0) to `NerdcraftGame.Create`. A server host would wire the same pipeline and store, and
 clients would never open the file.
 
@@ -188,11 +194,22 @@ single-player game uses the id `NerdcraftGame.LocalPlayerId`; a server would use
 - **Shutdown order:** dispose the game first (it saves its edits and stops the workers), then the `SqliteWorld` (it commits the
   queue, gives a running backup 2 seconds to finish and then abandons it, empties the log and marks the shutdown clean).
 
+`IWorldCatalog` is the port for managing worlds: list, create, rename and delete. `SqliteWorldCatalog` implements it over
+the `worlds` folder, where each subfolder is one world and its name is the world's id. A new folder is named after the world and
+keeps that name when the world is renamed. Listing reads each `world.db` without locking, adds up the sizes of the files in each world's folder (backups included), and
+leaves out folders it cannot read, reporting each through a callback that the host points at standard error.
+Rename and delete take `session.lock`, so they refuse an open world. Playing is not part of the port: the host passes the
+world's folder (`SqliteWorldCatalog.DirectoryOf`) to `SqliteWorld.OpenExistingAsync`, which never creates a world, so one
+deleted since it was listed fails to open. Delete removes everything else first and the database last, all under the lock, so a
+deletion that fails partway can be retried. A failed creation removes what it made. The host then calls
+`NerdcraftGame.IgnoreInputFromMenu`, so the click that started the world and the pointer's jump on capture do nothing in it.
+
 The world directory holds `world.db`, `backups/` and `session.lock`. The lock is held while the world is open, so a second
 process fails to open it instead of corrupting it. `world.db` has three tables:
 
-- `world_meta`: seed, height range, generator name and version, creation and backup times, and a `clean_shutdown` flag, so a world
-  reopens with its own seed and bounds. `PRAGMA application_id` marks the file and `user_version` is the schema version;
+- `world_meta`: name, seed, height range, generator name and version, creation, last played and backup times, and a
+  `clean_shutdown` flag, so a world reopens with its own seed and bounds. A world made before worlds had names has none and is
+  listed under its folder name. `PRAGMA application_id` marks the file and `user_version` is the schema version;
   a file from a newer version, or one that is not a world, is refused untouched. An older schema is upgraded in one
   transaction when the world is opened (version 2 added `players`), after which older versions of the game refuse it.
 - `chunks (key INTEGER PRIMARY KEY, data BLOB)`: a rowid table, not `WITHOUT ROWID`, because compressed chunks are often larger

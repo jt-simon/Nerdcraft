@@ -8,7 +8,7 @@ using Raylib_cs;
 
 namespace Nerdcraft.Rendering.Raylib;
 
-/// <summary>Reads raylib keyboard and mouse state into an <see cref="InputState"/>. Owns the key bindings: WASD move, Space jump, Left Shift sneak, F toggle flight, N toggle noclip, left button break, right button place, 1-9 and wheel select hotbar slot, F3 debug overlay, Esc pause menu (mouse picks its buttons). F11 maximize is handled by <see cref="RaylibWindow"/>.</summary>
+/// <summary>Reads raylib keyboard and mouse state into an <see cref="InputState"/>. Owns the key bindings: WASD move, Space jump, Left Shift sneak, F toggle flight, N toggle noclip, left button break, right button place, 1-9 and wheel select hotbar slot, F3 debug overlay, Esc pause menu (mouse picks its buttons) or back on the world selection screen, typing and Backspace in text fields. F11 maximize is handled by <see cref="RaylibWindow"/>.</summary>
 public static class RaylibInput
 {
     /// <summary>Samples the current input. Call once per frame on the window's thread.</summary>
@@ -34,7 +34,21 @@ public static class RaylibInput
             Raylib_cs.Raylib.IsMouseButtonDown(MouseButton.Left),
             Raylib_cs.Raylib.IsMouseButtonDown(MouseButton.Right),
             SlotKey(),
-            -Math.Sign(Raylib_cs.Raylib.GetMouseWheelMove()));
+            -Math.Sign(Raylib_cs.Raylib.GetMouseWheelMove()),
+            TypedText(),
+            Raylib_cs.Raylib.IsKeyPressed(KeyboardKey.Backspace) || Raylib_cs.Raylib.IsKeyPressedRepeat(KeyboardKey.Backspace));
+    }
+
+    // raylib queues the characters typed since the last frame and returns 0 once the queue is empty.
+    private static string? TypedText()
+    {
+        string? text = null;
+        for (int codepoint = Raylib_cs.Raylib.GetCharPressed(); codepoint > 0; codepoint = Raylib_cs.Raylib.GetCharPressed())
+        {
+            text += char.ConvertFromUtf32(codepoint);
+        }
+
+        return text;
     }
 
     private static int? SlotKey()

@@ -601,6 +601,50 @@ public class NerdcraftGameTests
         Assert.Equal(BlockTypes.Stone, world.GetBlock(target));
     }
 
+    [Fact]
+    public void IgnoreInputFromMenu_ButtonStillHeld_DoesNotBreakUntilPressedAgain()
+    {
+        VoxelWorld world = new();
+        GameSettings settings = new() { RenderDistance = 1, Bounds = new WorldBounds(0, Chunk.Size - 1), MaxUploadsPerFrame = 100 };
+        NerdcraftGame game = new(settings, new InlineChunkWorkQueue(new HalfSlabGenerator(), new CulledChunkMesher()), world, spawnHeight: 8f);
+        FakeRenderer renderer = new();
+        RenderFrames(game, renderer, LookDown);
+        Vector3 min = renderer.Outlines[^1].Min;
+        BlockPosition target = new((int)MathF.Round(min.X), (int)MathF.Round(min.Y), (int)MathF.Round(min.Z));
+        InputState held = new(Vector2.Zero, Vector2.Zero, false, false, Break: true, ScreenSize: Screen);
+
+        game.IgnoreInputFromMenu();
+        game.Update(held, 0.016f);
+
+        Assert.Equal(BlockTypes.Stone, world.GetBlock(target));
+
+        game.Update(held with { Break = false }, 0.016f);
+        game.Update(held, 0.016f);
+
+        Assert.Equal(BlockId.Air, world.GetBlock(target));
+    }
+
+    [Fact]
+    public void IgnoreInputFromMenu_FirstFrames_IgnoreLookWhileCursorRecaptures()
+    {
+        (NerdcraftGame game, FakeRenderer renderer) = CreateDebugTestGame();
+        InputState spin = new(Vector2.Zero, new Vector2(10_000f, 0f), false, false, ScreenSize: Screen);
+
+        game.IgnoreInputFromMenu();
+        for (int frame = 0; frame < 3; frame++)
+        {
+            game.Update(spin, 0.016f);
+        }
+
+        game.Render(renderer);
+        Vector3 ignored = renderer.CameraForwards[^1];
+        game.Update(spin, 0.016f);
+        game.Render(renderer);
+
+        Assert.Equal(new Vector3(0f, 0f, -1f), ignored);
+        Assert.NotEqual(ignored, renderer.CameraForwards[^1]);
+    }
+
     private static void RenderFrames(NerdcraftGame game, FakeRenderer renderer, InputState firstFrame)
     {
         game.Update(firstFrame, 0f);

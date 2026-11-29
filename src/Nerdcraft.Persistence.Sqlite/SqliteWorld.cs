@@ -21,9 +21,9 @@ public sealed class SqliteWorld : IAsyncDisposable
     private const int SchemaVersion = 2; // Version 2 added the players table.
     private const string GeneratorName = "heightmap";
     private const int GeneratorVersion = 1;
-    private const string DatabaseFile = "world.db";
-    private const string LockFile = "session.lock";
-    private const string BackupDirectory = "backups";
+    internal const string DatabaseFile = "world.db";
+    internal const string LockFile = "session.lock";
+    internal const string BackupDirectory = "backups";
 
     // On quit a backup still running is given this long, then abandoned; it is retried on the next launch.
     private static readonly TimeSpan BackupGrace = TimeSpan.FromSeconds(2);
@@ -66,29 +66,59 @@ public sealed class SqliteWorld : IAsyncDisposable
     /// <summary>
     /// Opens the world in <paramref name="directory"/>, creating it from <paramref name="seed"/> and <paramref name="bounds"/> when
     /// there is none. A world in an older format is upgraded in place, after which older versions of the game refuse it. Runs the integrity check when the last session did not end cleanly, which can take a moment on a large world.
+    /// Each open records the time the world was last played, which orders the <see cref="SqliteWorldCatalog"/> list.
     /// The blocking work runs on a pool thread. Cancellation is checked between steps, not inside one.
     /// </summary>
     /// <param name="directory">The world's directory; created if missing.</param>
     /// <param name="seed">The seed of a new world; ignored for an existing one.</param>
     /// <param name="bounds">The vertical extent of a new world; ignored for an existing one.</param>
-    /// <param name="timeProvider">The clock for backups and upkeep; the system clock when null.</param>
+    /// <param name="timeProvider">The clock for backups, upkeep and the last played time; the system clock when null.</param>
     /// <param name="cancellationToken">Abandons the open; the world is left closed and unlocked.</param>
     /// <exception cref="IOException">Another process has the world open.</exception>
     /// <exception cref="UnauthorizedAccessException">The directory or its files cannot be accessed.</exception>
-    /// <exception cref="InvalidDataException">The directory holds a database that is not a Nerdcraft world or cannot be read, is from a newer version, or is corrupt, including a saved player that cannot be read.</exception>
+    /// <exception cref="InvalidDataException">The directory holds a database that is not a Nerdcraft world or cannot be read, is from a newer version, or is corrupt, including a saved player or a world setting that cannot be read or used.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
     public static Task<SqliteWorld> OpenAsync(
         string directory, int seed, WorldBounds bounds, TimeProvider? timeProvider = null, CancellationToken cancellationToken = default)
         => OpenAsync(directory, seed, bounds, timeProvider, SqliteChunkStore.DefaultMaxPendingGenerated, cancellationToken);
 
+    /// <summary>
+    /// Opens the world that is already in <paramref name="directory"/>, as <see cref="OpenAsync(string, int, WorldBounds, TimeProvider?, CancellationToken)"/>
+    /// does, but never creates one: when there is none, for example because it was deleted, nothing is created.
+    /// </summary>
+    /// <param name="directory">The world's directory.</param>
+    /// <param name="timeProvider">The clock for backups, upkeep and the last played time; the system clock when null.</param>
+    /// <param name="cancellationToken">Abandons the open; the world is left closed and unlocked.</param>
+    /// <exception cref="IOException">There is no world in the directory, or another process has it open.</exception>
+    /// <exception cref="UnauthorizedAccessException">The directory or its files cannot be accessed.</exception>
+    /// <exception cref="InvalidDataException">The directory holds a database that is not a Nerdcraft world or cannot be read, is from a newer version, or is corrupt, including a saved player or a world setting that cannot be read or used.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
+    public static Task<SqliteWorld> OpenExistingAsync(
+        string directory, TimeProvider? timeProvider = null, CancellationToken cancellationToken = default)
+        // The seed and bounds are only for creating a world, which this never does.
+        => StartOpen(directory, 0, default, mustExist: true, timeProvider, SqliteChunkStore.DefaultMaxPendingGenerated, cancellationToken);
+
     // The pending limit is a seam for tests; the public overload uses the default.
     internal static Task<SqliteWorld> OpenAsync(
         string directory, int seed, WorldBounds bounds, TimeProvider? timeProvider, int maxPendingGenerated, CancellationToken cancellationToken)
+        => StartOpen(directory, seed, bounds, mustExist: false, timeProvider, maxPendingGenerated, cancellationToken);
+
+    internal static void RequireWorld(string directory)
+    {
+        if (!File.Exists(Path.Combine(directory, DatabaseFile)))
+        {
+            throw new IOException($"There is no world in '{directory}'.");
+        }
+    }
+
+    private static Task<SqliteWorld> StartOpen(
+        string directory, int seed, WorldBounds bounds, bool mustExist, TimeProvider? timeProvider, int maxPendingGenerated,
+        CancellationToken cancellationToken)
         => Task.Run(() =>
         {
             try
             {
-                return OpenCore(directory, seed, bounds, timeProvider ?? TimeProvider.System, maxPendingGenerated, cancellationToken);
+                return OpenCore(directory, seed, bounds, mustExist, timeProvider ?? TimeProvider.System, maxPendingGenerated, cancellationToken);
             }
             catch (SqliteException exception)
             {
@@ -97,21 +127,35 @@ public sealed class SqliteWorld : IAsyncDisposable
         }, cancellationToken);
 
     private static SqliteWorld OpenCore(
-        string directory, int seed, WorldBounds bounds, TimeProvider time, int maxPendingGenerated, CancellationToken cancellationToken)
+        string directory, int seed, WorldBounds bounds, bool mustExist, TimeProvider time, int maxPendingGenerated,
+        CancellationToken cancellationToken)
     {
-        Directory.CreateDirectory(directory);
+        if (mustExist)
+        {
+            RequireWorld(directory); // Before the lock, so not even a lock file is added where there is no world.
+        }
+        else
+        {
+            Directory.CreateDirectory(directory);
+        }
+
         FileStream sessionLock = AcquireLock(directory);
         SqliteConnection? writer = null;
         CancellationTokenSource backupCancellation = new();
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (mustExist)
+            {
+                RequireWorld(directory); // Again: it may have been deleted before the lock was taken.
+            }
+
             string path = Path.Combine(directory, DatabaseFile);
             string backupDirectory = Path.Combine(directory, BackupDirectory);
             SqliteConnectionStringBuilder builder = new()
             {
                 DataSource = path,
-                Mode = SqliteOpenMode.ReadWriteCreate,
+                Mode = mustExist ? SqliteOpenMode.ReadWrite : SqliteOpenMode.ReadWriteCreate,
                 Pooling = false,
                 DefaultTimeout = 5,
             };
@@ -128,7 +172,13 @@ public sealed class SqliteWorld : IAsyncDisposable
             SqliteMaintenance maintenance = new(time);
             Task backup = Task.CompletedTask;
             DateTimeOffset now = time.GetUtcNow();
-            if (IsNew(writer))
+            bool isNew = IsNew(writer);
+            if (isNew && mustExist)
+            {
+                throw new InvalidDataException($"The world database in '{directory}' is empty.");
+            }
+
+            if (isNew)
             {
                 CreateSchema(writer, seed, bounds, now);
             }
@@ -151,10 +201,12 @@ public sealed class SqliteWorld : IAsyncDisposable
                 VerifyPlayers(writer, backupDirectory);
                 cancellationToken.ThrowIfCancellationRequested();
 
-                seed = int.Parse(Required(writer, WorldMeta.Seed), CultureInfo.InvariantCulture);
-                bounds = new WorldBounds(
-                    int.Parse(Required(writer, WorldMeta.MinY), CultureInfo.InvariantCulture),
-                    int.Parse(Required(writer, WorldMeta.MaxY), CultureInfo.InvariantCulture));
+                seed = RequiredNumber(writer, WorldMeta.Seed);
+                bounds = new WorldBounds(RequiredNumber(writer, WorldMeta.MinY), RequiredNumber(writer, WorldMeta.MaxY));
+                if (bounds.MaxY <= bounds.MinY)
+                {
+                    throw new InvalidDataException($"The world's top (Y = {bounds.MaxY}) is not above its bottom (Y = {bounds.MinY}).");
+                }
                 if (maintenance.IsBackupDue(WorldMeta.Get(writer, WorldMeta.LastBackupUtc)))
                 {
                     backup = maintenance.BackupAsync(writeConnectionString, backupDirectory, backupCancellation.Token);
@@ -163,6 +215,7 @@ public sealed class SqliteWorld : IAsyncDisposable
 
             // Marked clean again only by a proper dispose, so a crash is noticed on the next open.
             WorldMeta.Set(writer, WorldMeta.CleanShutdown, "0");
+            WorldMeta.Set(writer, WorldMeta.LastPlayedUtc, now.ToString("O", CultureInfo.InvariantCulture));
             SqliteChunkStore store = new(writer, readConnectionString, maintenance, time, maxPendingGenerated);
             return new SqliteWorld(seed, bounds, sessionLock, writer, store, backup, backupCancellation, time);
         }
@@ -245,7 +298,8 @@ public sealed class SqliteWorld : IAsyncDisposable
         return false;
     }
 
-    private static FileStream AcquireLock(string directory)
+    // Held by whoever has the world open, and by the catalog while it changes a world.
+    internal static FileStream AcquireLock(string directory)
     {
         try
         {
@@ -258,7 +312,7 @@ public sealed class SqliteWorld : IAsyncDisposable
     }
 
     // A database with no application id and no tables is one we are about to create.
-    private static bool IsNew(SqliteConnection connection)
+    internal static bool IsNew(SqliteConnection connection)
     {
         long applicationId = Scalar(connection, "PRAGMA application_id");
         if (applicationId == ApplicationId)
@@ -274,7 +328,7 @@ public sealed class SqliteWorld : IAsyncDisposable
         return true;
     }
 
-    private static long CheckVersion(SqliteConnection connection)
+    internal static long CheckVersion(SqliteConnection connection)
     {
         long version = Scalar(connection, "PRAGMA user_version");
         if (version > SchemaVersion)
@@ -324,7 +378,7 @@ public sealed class SqliteWorld : IAsyncDisposable
     private static void CreatePlayersTable(SqliteConnection connection)
         => Execute(connection, "CREATE TABLE IF NOT EXISTS players (id TEXT PRIMARY KEY, data BLOB NOT NULL) WITHOUT ROWID");
 
-    private static void CreateSchema(SqliteConnection connection, int seed, WorldBounds bounds, DateTimeOffset now)
+    internal static void CreateSchema(SqliteConnection connection, int seed, WorldBounds bounds, DateTimeOffset now)
     {
         // Both settings must be chosen before the first table exists.
         Execute(connection, "PRAGMA auto_vacuum = INCREMENTAL");
@@ -349,6 +403,11 @@ public sealed class SqliteWorld : IAsyncDisposable
 
     private static string Required(SqliteConnection connection, string key)
         => WorldMeta.Get(connection, key) ?? throw new InvalidDataException($"The world database has no '{key}' setting.");
+
+    private static int RequiredNumber(SqliteConnection connection, string key)
+        => int.TryParse(Required(connection, key), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out int number)
+            ? number
+            : throw new InvalidDataException($"The world database's '{key}' setting is not a usable number.");
 
     private static long Scalar(SqliteConnection connection, string sql)
     {

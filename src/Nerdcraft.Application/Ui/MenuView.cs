@@ -19,7 +19,7 @@ public readonly record struct UiRect(float X, float Y, float Width, float Height
 /// <summary>One button of a menu, ready to draw.</summary>
 /// <param name="Label">Text shown on the button.</param>
 /// <param name="Bounds">Where the button sits, in window pixels.</param>
-/// <param name="Hovered">True when the pointer is over the button and it is enabled.</param>
+/// <param name="Hovered">True when the button is highlighted: the pointer is over it and it is enabled, or it is the text field being typed into.</param>
 /// <param name="Enabled">False when clicking the button does nothing; a renderer draws it grayed out.</param>
 public readonly record struct MenuButton(string Label, UiRect Bounds, bool Hovered, bool Enabled = true);
 
