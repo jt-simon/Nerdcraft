@@ -15,6 +15,8 @@ internal static class WorldMeta
     public const string CreatedUtc = "created_utc";
     public const string CleanShutdown = "clean_shutdown";
     public const string LastBackupUtc = "last_backup_utc";
+    public const string Name = "name"; // Absent in worlds made before worlds had names.
+    public const string LastPlayedUtc = "last_played_utc";
 
     /// <summary>Returns the value stored under <paramref name="key"/>, or null when there is none.</summary>
     public static string? Get(SqliteConnection connection, string key)

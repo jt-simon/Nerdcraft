@@ -23,4 +23,8 @@ public readonly record struct BlockPosition(int X, int Y, int Z)
 
     /// <summary>Z within the containing chunk, in [0, <see cref="Chunk.Size"/>).</summary>
     public int LocalZ => Z & Chunk.Mask;
+
+    /// <summary>The coordinates, for messages and debugging.</summary>
+    // The generated version also prints ChunkPosition, which would lead back to a BlockPosition through its Origin.
+    public override string ToString() => $"{nameof(BlockPosition)} {{ X = {X}, Y = {Y}, Z = {Z} }}";
 }

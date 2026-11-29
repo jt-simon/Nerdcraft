@@ -64,9 +64,11 @@ public interface IRenderer
     /// <see langword="null"/>, draws no overlay.
     /// </param>
     /// <param name="menu">
-    /// When set, draws a menu last, over the scene and the overlay: the scene dimmed, each label's text centered in its pixel
-    /// bounds, and each button at its pixel bounds with its text centered, highlighted when <see cref="MenuButton.Hovered"/> is set
-    /// and grayed out when <see cref="MenuButton.Enabled"/> is not. When <see langword="null"/>, draws no menu.
+    /// When set, draws a menu last, over the scene and the overlay: the scene darkened by <see cref="MenuView.DimAlpha"/>, then each
+    /// of <see cref="MenuView.Panels"/> as a translucent dark area, then each label's text centered in its pixel bounds with the
+    /// label's size, color, rotation about that center and shadow (an ordinary label wider than its bounds is drawn smaller), and each button at its pixel bounds with its text centered, drawn
+    /// smaller when too wide for the button, highlighted when <see cref="MenuButton.Hovered"/> is set and grayed out when <see cref="MenuButton.Enabled"/> is not.
+    /// When <see langword="null"/>, draws no menu.
     /// </param>
     void EndFrame(HudView? hud, DebugOverlay? debug, MenuView? menu);
 }
