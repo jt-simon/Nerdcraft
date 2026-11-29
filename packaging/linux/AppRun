@@ -1,0 +1,3 @@
+#!/bin/sh
+# The AppImage's entry point. It passes arguments, such as --respawn, through to the game.
+exec "$(dirname "$(readlink -f "$0")")/usr/lib/nerdcraft/Nerdcraft" "$@"

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Nerdcraft
+Comment=A voxel sandbox game
+Exec=Nerdcraft
+Icon=nerdcraft
+Categories=Game;
+Terminal=false

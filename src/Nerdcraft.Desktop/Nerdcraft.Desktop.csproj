@@ -2,6 +2,13 @@
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
+    <!-- The executable's name, and the details Windows shows for it under Properties. -->
+    <AssemblyName>Nerdcraft</AssemblyName>
+    <Product>Nerdcraft</Product>
+    <AssemblyTitle>Nerdcraft</AssemblyTitle>
+    <Description>A voxel sandbox game.</Description>
+    <Company>Justin Simon</Company>
+    <Copyright>Copyright (c) Justin Simon. Licensed under AGPL-3.0-or-later.</Copyright>
     <!-- dotnet publish -r linux-x64 | win-x64: self-contained folder with ReadyToRun code. Native AOT is deliberately off. -->
     <PublishReadyToRun>true</PublishReadyToRun>
     <PublishSelfContained>true</PublishSelfContained>

@@ -8,8 +8,11 @@ contain breaking changes.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-29
+
 ### Added
 
+- Releases come with ready-to-run downloads for 64-bit Linux (an AppImage or a `.tar.gz`) and Windows, with SHA-256 checksums, and a GitHub build attestation for releases made while the repository is public. .NET does not need to be installed; the README lists what Linux still needs.
 - A day and night cycle. A full day takes 20 minutes of play. The sun and moon cross the sky, stars come out at night, the sky turns orange at sunrise and sunset, and the terrain darkens at night. Time stands still while the game is paused, and each world remembers its time of day. Caves are not yet darker than open ground.
 - `WorldTime` (Domain), `SkyView` and the `IWorldClockStore` port (Application), implemented by `SqliteWorld.Clock`. `NerdcraftGame` and `NerdcraftGame.Create` take an optional clock store. `IRenderer.BeginFrame` now takes a `SkyView` in place of the clear color, and `MeshData` carries skylight and block light per vertex (`Light`), so `MeshData.CopyFrom` takes them too.
 - A title screen. The world selection screen has the game's name, a pulsing quote picked at each launch, the version in a corner, and a landscape made by the game's own terrain generator, slowly circled by the camera. World names too long for their column, and text too wide for a button or text field, are shrunk to fit.
@@ -17,6 +20,10 @@ contain breaking changes.
 - Multiple worlds. The game now starts on a world selection screen where you can play a saved world, create one, rename one, or delete one (with its backups) after confirming. The most recently played world is listed first, and each world shows its seed and the disk space it uses, backups included. Your existing world is listed as `default`. A world that is open in another copy of the game cannot be played, renamed or deleted, and a world that fails to open shows its error on the screen without closing the game. A world that cannot be read at all is not listed; the terminal says which, why, and where its newest backup is. If the list itself cannot be read, the screen offers to retry.
 - A new world has a name of up to 32 characters and a seed. A whole number is used as typed, any other text always gives the same world, and a blank seed (or **Random seed**) picks one at random.
 - `IWorldCatalog` and `WorldSummary` (Application), the port for managing saved worlds, with `SqliteWorldCatalog`, its SQLite implementation. `WorldSelect`, `WorldChoice`, `WorldNames`, `WorldSeeds` and `WorldSelectMenu` (Application) are the screen and its rules. `InputState` takes optional `TypedText` and `Backspace` values for text fields. `SqliteWorld.OpenExistingAsync` opens a world without ever creating one, and `NerdcraftGame.IgnoreInputFromMenu` keeps the click that started a game, and the pointer's jump, from acting in it.
+
+### Changed
+
+- The game's executable is now `Nerdcraft` (`Nerdcraft.exe` on Windows) instead of `Nerdcraft.Desktop`, and on Windows its properties show the product name, company, copyright and version.
 
 ### Fixed
 
@@ -135,6 +142,7 @@ contain breaking changes.
 - Continuous integration, CodeQL and Dependabot workflows.
 - README, architecture docs, contributing guide, security policy and agent instructions.
 
-[Unreleased]: https://github.com/jt-simon/Nerdcraft/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/jt-simon/Nerdcraft/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/jt-simon/Nerdcraft/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/jt-simon/Nerdcraft/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/jt-simon/Nerdcraft/releases/tag/v0.1.0
