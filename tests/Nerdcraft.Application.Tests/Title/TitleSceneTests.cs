@@ -62,8 +62,6 @@ public class TitleSceneTests
 
         scene.Close(renderer);
 
-        // Counted, not Assert.Empty: printing a ChunkPosition in a failure message overflows the stack.
-        int left = world.LoadedChunks.Count;
-        Assert.True(left == 0, $"{left} chunks are still loaded.");
+        Assert.Empty(world.LoadedChunks);
     }
 }

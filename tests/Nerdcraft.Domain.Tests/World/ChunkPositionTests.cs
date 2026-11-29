@@ -18,6 +18,14 @@ public class ChunkPositionTests
     }
 
     [Fact]
+    public void ToString_ChunkPosition_ShowsOnlyItsCoordinates()
+        => Assert.Equal("ChunkPosition { X = -3, Y = 2, Z = 5 }", new ChunkPosition(-3, 2, 5).ToString());
+
+    [Fact]
+    public void ToString_BlockPosition_ShowsOnlyItsCoordinates()
+        => Assert.Equal("BlockPosition { X = -1, Y = -16, Z = 17 }", new BlockPosition(-1, -16, 17).ToString());
+
+    [Fact]
     public void Origin_RoundTripsThroughBlockPosition()
     {
         ChunkPosition chunk = new(-3, 2, 5);
