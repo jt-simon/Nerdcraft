@@ -11,6 +11,7 @@ Dependencies point inward; project references enforce it.
 Nerdcraft.Desktop            composition root (the only place a renderer or a store meets the game)
   -> Nerdcraft.Rendering.Raylib   adapter: IRenderer + input + window for raylib
   -> Nerdcraft.Persistence.Sqlite adapter: IChunkStore on a SQLite world file (the only project that uses SQLite or zstd)
+  -> Nerdcraft.Persistence.Json   adapter: ISettingsStore on a JSON settings file
   -> Nerdcraft.Application        use cases and ports
        -> Nerdcraft.Domain        blocks, chunks, world, terrain generation (no dependencies)
 ```
@@ -22,6 +23,11 @@ Nerdcraft.Desktop            composition root (the only place a renderer or a st
 - **Pause menu**: pause state, button layout (`PauseMenu`) and hit-testing live in Application; a renderer only draws the
   `PauseMenuView` it is handed. The adapter owns window concerns: capturing the cursor and F11 maximize.
 - **Rendering.Raylib**: implements `IRenderer`, reads raylib input into `InputState`.
+- **Settings**: `GameSettings` (Application) holds the defaults and range checks, and `ISettingsStore` is the port for saving
+  them. `Nerdcraft.Persistence.Json` implements it with `settings.json` in the user's configuration folder
+  (`~/.config/Nerdcraft` on Linux, `%APPDATA%\Nerdcraft` on Windows). Only `Program.cs` loads it, once at startup, and passes
+  the window settings (`VSync`, `MaxFps`) to the host window and `Mipmaps` to the renderer; changing settings during play is not supported yet. A bad value
+  costs only that setting (`GameSettings.ReplaceInvalid`). The seed and height range are not saved here: each world keeps its own.
 
 Math uses `System.Numerics`. The core produces plain `MeshData` (positions, normals, texture coordinates, colors, indices) and
 its own `Color`, so no engine types leak inward.

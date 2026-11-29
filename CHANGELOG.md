@@ -10,6 +10,9 @@ contain breaking changes.
 
 ### Added
 
+- Settings are saved in `settings.json` (`~/.config/Nerdcraft` on Linux, `%APPDATA%\Nerdcraft` on Windows), which is created on first launch, can be edited by hand and is read at startup. It only needs the settings you change; the rest follow the current defaults. A value that cannot be used falls back to its default and is reported on standard error; a file that cannot be read or parsed is left unchanged. The seed and world height are not stored there.
+- New settings `GameSettings.MouseSensitivity`, `VSync`, `MaxFps` and `Mipmaps`. Mipmaps are on by default and can be turned off for sharper but more shimmery distant textures (`RaylibRenderer` takes an optional `mipmaps` argument).
+- `ISettingsStore`, `SettingsLoadResult` and `GameSettings.ReplaceInvalid` (Application), and the new `Nerdcraft.Persistence.Json` project (`JsonSettingsStore`).
 - The F3 debug overlay names the block under the crosshair, using the same targeting as the block outline (`DebugOverlay.TargetBlock`).
 - Subtle camera bob and sway during grounded movement, with a softer, staggered dip and sway while sprinting and gentler motion while sneaking. Hosts can disable it with `GameSettings.ViewBobbing`.
 - Distance fog fades terrain and water into the sky. Lower render distances bring the fade closer.
@@ -56,12 +59,16 @@ contain breaking changes.
 ### Fixed
 
 - Malformed chunk loads leave the world untouched, and unloading a chunk invalidates its neighbors' geometry and ambient occlusion.
+- On Linux, the world is no longer saved relative to the launch folder when `~/.local/share` does not exist yet.
+- Timed autosave no longer stalls at very high frame rates with a long autosave interval.
 - Collision and liquid queries keep working far from spawn, and long camera jumps release chunks that are out of range.
 - Stopping the chunk pipeline returns pooled buffers from abandoned work.
 
 ### Changed
 
 - Distant block textures should shimmer less while moving: the texture atlas now has mipmaps. Nearby blocks stay pixel-sharp.
+- `RaylibWindow` takes an optional `vsync` argument (default on).
+- `GameSettings` now has upper limits, and `NerdcraftGame` rejects values above them: `RenderDistance` 32, `WorkerCount` 64, `MaxUploadsPerFrame` 256, `MaxChunkInstallsPerFrame` 1024, `MaxMeshRequestsPerFrame` 256, `AutosaveSeconds` 3600, `MouseSensitivity` 10 and `MaxFps` 1000.
 - `HotbarSlotView.Swatch` (a color) is now `Icon` (a texture name), `BlockPalette.GetColor` returns a tint (white, or white with alpha for water) instead of the block's color, and `RaylibRenderer` takes the texture pack folder in its constructor.
 - `HudView` has two new members, `HoverText` and `HoverOpacity`, and `Hud.Layout` takes optional hover arguments. Custom renderers must draw the hover text above the selected slot at that opacity.
 - `IRenderer.EndFrame` takes a `HudView?` instead of the `crosshair` flag; the crosshair is `HudView.Crosshair`. `LocalPlayer.ReachBlocks` now equals `BlockInteraction.ReachBlocks`.

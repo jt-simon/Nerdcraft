@@ -20,6 +20,36 @@ WASD move, Space jump (swim up, fly up), Shift sneak (swim down, fly down), doub
 Your world is saved automatically (every few seconds and on quit) in `~/.local/share/Nerdcraft/worlds/default` on Linux
 (`%LOCALAPPDATA%\Nerdcraft\worlds\default` on Windows). Delete that folder to start a new world.
 
+Settings are in `~/.config/Nerdcraft/settings.json` on Linux (`%APPDATA%\Nerdcraft\settings.json` on Windows). The game
+creates the file on first launch and reads it at startup, so restart after editing it. The file only needs the settings you
+want to change; the rest follow the game's current defaults. For example:
+
+```json
+{
+  "version": 1,
+  "renderDistance": 8,
+  "mipmaps": false
+}
+```
+
+| Setting | Default | Allowed values |
+| --- | --- | --- |
+| `renderDistance` (chunks) | 12 | 0 to 32 |
+| `fovYDegrees` | 70 | above 0, below 180 |
+| `viewBobbing` | `true` | `true` or `false` |
+| `mouseSensitivity` (degrees per pixel) | 0.1 | above 0, up to 10 |
+| `vSync` | `true` | `true` or `false` |
+| `maxFps` | 60 | 0 to 1000; 0 means no cap |
+| `mipmaps` (`false`: sharper distant textures, more shimmer) | `true` | `true` or `false` |
+| `workerCount` | CPU count minus 1, from 1 to 4 | 1 to 64 |
+| `maxUploadsPerFrame` | 8 | 1 to 256 |
+| `maxChunkInstallsPerFrame` | 64 | 1 to 1024 |
+| `maxMeshRequestsPerFrame` | 16 | 1 to 256 |
+| `autosaveSeconds` | 5 | above 0, up to 3600 |
+
+To remove the frame rate limit entirely, set `maxFps` to 0 and `vSync` to `false` (your graphics driver may still force vsync).
+A value the game cannot use falls back to the default and is reported in the terminal.
+
 ## License
 
 - Code: GNU Affero General Public License v3.0 or later (AGPL-3.0-or-later). See [LICENSE](LICENSE).

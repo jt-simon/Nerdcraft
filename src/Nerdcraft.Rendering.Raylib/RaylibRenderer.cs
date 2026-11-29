@@ -86,12 +86,14 @@ public sealed unsafe class RaylibRenderer : IRenderer, IDisposable
     /// it reads <c>textures/&lt;name&gt;.png</c> from <paramref name="texturePackDirectory"/>, scales it to 16 by 16 pixels if it has another
     /// size, and places it in the tile the atlas assigns. A file that is missing or cannot be read leaves its tile magenta; so do unknown
     /// names. Each such file is reported on standard error, and one message says so if the pack has no <c>textures</c> folder.
-    /// The atlas has mipmaps averaged within each tile, down to one pixel per tile, so distant blocks do not pick up neighboring tiles.
+    /// With <paramref name="mipmaps"/> set, the atlas has mipmaps averaged within each tile, down to one pixel per tile, so distant
+    /// blocks do not pick up neighboring tiles; without it, the atlas is point-sampled at full size.
     /// Uses the default material shader if the terrain fog shader is unavailable. Must be called on the thread that owns the window,
     /// after the window is created.
     /// </summary>
     /// <param name="texturePackDirectory">The folder of the pack: the one that contains <c>textures</c>.</param>
-    public RaylibRenderer(string texturePackDirectory)
+    /// <param name="mipmaps">Whether to use mipmaps, which reduce shimmer on distant blocks but soften them.</param>
+    public RaylibRenderer(string texturePackDirectory, bool mipmaps = true)
     {
         if (!Directory.Exists(Path.Combine(texturePackDirectory, "textures")))
         {
@@ -133,15 +135,27 @@ public sealed unsafe class RaylibRenderer : IRenderer, IDisposable
             Raylib_cs.Raylib.UnloadImage(tile);
         }
 
-        AddTileSafeMipmaps(ref atlas);
+        if (mipmaps)
+        {
+            AddTileSafeMipmaps(ref atlas);
+        }
+
         _atlasTexture = Raylib_cs.Raylib.LoadTextureFromImage(atlas);
         Raylib_cs.Raylib.UnloadImage(atlas);
 
-        // Pixel-sharp up close; blends between mip levels at a distance to reduce shimmer. Raylib limits sampling to the
-        // uploaded levels. Set both filters because loading a mipmapped texture selects linear ones.
-        Rlgl.TextureParameters(_atlasTexture.Id, Rlgl.TEXTURE_MAG_FILTER, Rlgl.TEXTURE_FILTER_NEAREST);
-        Rlgl.TextureParameters(_atlasTexture.Id, Rlgl.TEXTURE_MIN_FILTER, Rlgl.TEXTURE_FILTER_NEAREST_MIP_LINEAR);
-        Rlgl.TextureParameters(_atlasTexture.Id, Rlgl.TEXTURE_MIPMAP_BIAS_RATIO, MipBiasHundredths);
+        if (mipmaps)
+        {
+            // Pixel-sharp up close; blends between mip levels at a distance to reduce shimmer. Raylib limits sampling to the
+            // uploaded levels. Set both filters because loading a mipmapped texture selects linear ones.
+            Rlgl.TextureParameters(_atlasTexture.Id, Rlgl.TEXTURE_MAG_FILTER, Rlgl.TEXTURE_FILTER_NEAREST);
+            Rlgl.TextureParameters(_atlasTexture.Id, Rlgl.TEXTURE_MIN_FILTER, Rlgl.TEXTURE_FILTER_NEAREST_MIP_LINEAR);
+            Rlgl.TextureParameters(_atlasTexture.Id, Rlgl.TEXTURE_MIPMAP_BIAS_RATIO, MipBiasHundredths);
+        }
+        else
+        {
+            Raylib_cs.Raylib.SetTextureFilter(_atlasTexture, TextureFilter.Point);
+        }
+
         Raylib_cs.Raylib.SetMaterialTexture(ref _material, MaterialMapIndex.Albedo, _atlasTexture);
 
         Shader shader = Raylib_cs.Raylib.LoadShaderFromMemory(TerrainVertexShader, TerrainFragmentShader);

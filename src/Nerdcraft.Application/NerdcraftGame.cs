@@ -48,7 +48,7 @@ public sealed class NerdcraftGame : IAsyncDisposable
     private Vector2 _screenSize;
     private Vector2 _pointer;
     private long _previousFrame;
-    private float _secondsSinceSave;
+    private double _secondsSinceSave; // A float total stops growing when frames are very short and the interval is long.
 
     /// <summary>Creates a game over the supplied work queue and world. If <paramref name="workQueue"/> is <see cref="IAsyncDisposable"/>, this game disposes it.</summary>
     /// <param name="settings">Configuration for streaming and the camera.</param>
@@ -69,7 +69,7 @@ public sealed class NerdcraftGame : IAsyncDisposable
         _streamer = new ChunkStreamer(world, workQueue, settings, store);
         _player = new LocalPlayer(
             PlayerState.Spawn(new Vector3(8.5f, spawnHeight, 8.5f)), world, settings.Bounds,
-            new PlayerAbilities(CanFly: true, CanNoclip: true), settings.ViewBobbing);
+            new PlayerAbilities(CanFly: true, CanNoclip: true), settings.ViewBobbing, settings.MouseSensitivity);
         _interactor = new BlockInteractor(world);
         _farPlane = (settings.RenderDistance + 1) * Chunk.Size * 1.5f;
 

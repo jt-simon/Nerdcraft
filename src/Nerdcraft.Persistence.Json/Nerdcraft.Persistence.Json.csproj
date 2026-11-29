@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="..\Nerdcraft.Application\Nerdcraft.Application.csproj" />
+  </ItemGroup>
+
+</Project>

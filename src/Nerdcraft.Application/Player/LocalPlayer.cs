@@ -23,7 +23,7 @@ public sealed class LocalPlayer
     /// <summary>How far, in blocks, the player can target a block.</summary>
     public const float ReachBlocks = BlockInteraction.ReachBlocks;
 
-    private const float DegreesPerPixel = 0.1f;
+    private const float DefaultDegreesPerPixel = 0.1f;
     private const float DoubleTapSeconds = 0.3f;
     private const int MaxTicksPerFrame = 5;
     private const float TickSeconds = 1f / PlayerMovement.TicksPerSecond;
@@ -42,6 +42,7 @@ public sealed class LocalPlayer
     private readonly WorldBounds _bounds;
     private readonly PlayerAbilities _abilities;
     private readonly bool _viewBobbing;
+    private readonly float _degreesPerPixel;
 
     private PlayerState _previous;
     private PlayerState _current;
@@ -74,12 +75,14 @@ public sealed class LocalPlayer
     /// <param name="bounds">The world's vertical extent.</param>
     /// <param name="abilities">What the player may do.</param>
     public LocalPlayer(PlayerState initial, VoxelWorld world, WorldBounds bounds, PlayerAbilities abilities)
-        : this(initial, world, bounds, abilities, viewBobbing: true)
+        : this(initial, world, bounds, abilities, viewBobbing: true, DefaultDegreesPerPixel)
     {
     }
 
-    internal LocalPlayer(PlayerState initial, VoxelWorld world, WorldBounds bounds, PlayerAbilities abilities, bool viewBobbing)
+    internal LocalPlayer(
+        PlayerState initial, VoxelWorld world, WorldBounds bounds, PlayerAbilities abilities, bool viewBobbing, float degreesPerPixel)
     {
+        _degreesPerPixel = degreesPerPixel;
         _previous = initial;
         _current = initial;
         _world = world;
@@ -128,9 +131,9 @@ public sealed class LocalPlayer
     /// <param name="deltaSeconds">Time since the previous frame, in seconds.</param>
     public void Update(InputState input, float deltaSeconds)
     {
-        _yawDegrees = (_yawDegrees + (input.LookDelta.X * DegreesPerPixel)) % 360f;
+        _yawDegrees = (_yawDegrees + (input.LookDelta.X * _degreesPerPixel)) % 360f;
         _pitchDegrees = Math.Clamp(
-            _pitchDegrees - (input.LookDelta.Y * DegreesPerPixel), -MaxPitchDegrees, MaxPitchDegrees);
+            _pitchDegrees - (input.LookDelta.Y * _degreesPerPixel), -MaxPitchDegrees, MaxPitchDegrees);
 
         _secondsSinceForwardPress += deltaSeconds;
         bool forward = input.Move.Y > 0f;

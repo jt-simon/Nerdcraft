@@ -37,7 +37,78 @@ public class NerdcraftGameTests
         nameof(GameSettings.MaxMeshRequestsPerFrame),
         nameof(GameSettings.FovYDegrees),
         nameof(GameSettings.AutosaveSeconds),
+        nameof(GameSettings.MouseSensitivity),
+        nameof(GameSettings.MaxFps),
     ];
+
+    [Fact]
+    public void Update_MouseSensitivity_ScalesTurn()
+    {
+        GameSettings settings = new() { RenderDistance = 0, Bounds = TestWorlds.OneRow, MouseSensitivity = 0.5f };
+        NerdcraftGame game = new(settings, new InlineChunkWorkQueue(new HalfSlabGenerator(), new CulledChunkMesher()), new VoxelWorld());
+        FakeRenderer renderer = new();
+
+        game.Update(new InputState(Vector2.Zero, new Vector2(20f, -10f), false, false), 0f);
+        game.Render(renderer);
+
+        Vector3 forward = renderer.CameraForwards[^1];
+        Assert.Equal(10f, float.RadiansToDegrees(MathF.Atan2(forward.X, -forward.Z)), 0.001f);
+        Assert.Equal(5f, float.RadiansToDegrees(MathF.Asin(forward.Y)), 0.001f);
+    }
+
+    [Fact]
+    public void ReplaceInvalid_ValuesAtUpperLimits_KeepsThem()
+    {
+        GameSettings settings = new()
+        {
+            RenderDistance = 32,
+            WorkerCount = 64,
+            MaxUploadsPerFrame = 256,
+            MaxChunkInstallsPerFrame = 1024,
+            MaxMeshRequestsPerFrame = 256,
+            AutosaveSeconds = 3600f,
+            MouseSensitivity = 10f,
+            MaxFps = 1000,
+        };
+
+        GameSettings result = settings.ReplaceInvalid(new GameSettings(), out IReadOnlyList<string> replaced);
+
+        Assert.Equal(settings, result);
+        Assert.Empty(replaced);
+    }
+
+    [Fact]
+    public void ReplaceInvalid_ValuesAboveUpperLimits_ReplacesEach()
+    {
+        GameSettings settings = new()
+        {
+            RenderDistance = 33,
+            WorkerCount = 65,
+            MaxUploadsPerFrame = 257,
+            MaxChunkInstallsPerFrame = 1025,
+            MaxMeshRequestsPerFrame = 257,
+            AutosaveSeconds = 3601f,
+            MouseSensitivity = 10.1f,
+            MaxFps = 1001,
+        };
+        GameSettings defaults = new();
+
+        GameSettings result = settings.ReplaceInvalid(defaults, out IReadOnlyList<string> replaced);
+
+        Assert.Equal(defaults, result);
+        Assert.Equal(8, replaced.Count);
+    }
+
+    [Fact]
+    public void ReplaceInvalid_OutOfRangeValue_TakesDefaultAndIsReported()
+    {
+        GameSettings settings = new() { RenderDistance = 3, FovYDegrees = 180f };
+
+        GameSettings result = settings.ReplaceInvalid(new GameSettings { FovYDegrees = 60f }, out IReadOnlyList<string> replaced);
+
+        Assert.Equal(settings with { FovYDegrees = 60f }, result);
+        Assert.Equal([nameof(GameSettings.FovYDegrees)], replaced);
+    }
 
     [Theory]
     [MemberData(nameof(InvalidSettingNames))]
@@ -114,6 +185,29 @@ public class NerdcraftGameTests
         Assert.Equal(0, store.SaveCount(position));
         game.Update(default, 0.1f, 1.5f);
         game.Update(default, 0.1f, 6f);
+
+        Assert.Equal(1, store.SaveCount(position));
+        await game.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Update_VeryShortFramesNearLongAutosaveInterval_StillSaves()
+    {
+        InMemoryChunkStore store = new();
+        ChunkPosition position = new(0, 0, 0);
+        VoxelWorld world = new();
+        GameSettings settings = new() { RenderDistance = 0, Bounds = TestWorlds.OneRow, AutosaveSeconds = 3600f };
+        NerdcraftGame game = new(settings, new InlineChunkWorkQueue(new HalfSlabGenerator(), new CulledChunkMesher(), store), world, store: store);
+        game.Update(default, 0f, 0f); // Requests the terrain; the next update installs it.
+        game.Update(default, 0f, 0f);
+        Assert.True(world.SetBlock(new BlockPosition(1, Chunk.Size - 1, 1), BlockTypes.Stone));
+        game.Update(default, 0f, 3599.99f);
+
+        // 20 ms in steps too small to change a float total this large.
+        for (int i = 0; i < 200; i++)
+        {
+            game.Update(default, 0f, 0.0001f);
+        }
 
         Assert.Equal(1, store.SaveCount(position));
         await game.DisposeAsync();
@@ -460,6 +554,8 @@ public class NerdcraftGameTests
         nameof(GameSettings.MaxMeshRequestsPerFrame) => new GameSettings { MaxMeshRequestsPerFrame = 0 },
         nameof(GameSettings.FovYDegrees) => new GameSettings { FovYDegrees = 180f },
         nameof(GameSettings.AutosaveSeconds) => new GameSettings { AutosaveSeconds = 0f },
+        nameof(GameSettings.MouseSensitivity) => new GameSettings { MouseSensitivity = 0f },
+        nameof(GameSettings.MaxFps) => new GameSettings { MaxFps = -1 },
         _ => throw new ArgumentOutOfRangeException(nameof(settingName)),
     };
 
