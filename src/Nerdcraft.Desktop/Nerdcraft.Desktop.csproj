@@ -2,6 +2,10 @@
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
+    <!-- dotnet publish -r linux-x64 | win-x64: self-contained folder with ReadyToRun code. Native AOT is deliberately off. -->
+    <PublishReadyToRun>true</PublishReadyToRun>
+    <PublishSelfContained>true</PublishSelfContained>
+    <PublishAot>false</PublishAot>
   </PropertyGroup>
 
   <ItemGroup>

@@ -10,6 +10,7 @@ contain breaking changes.
 
 ### Added
 
+- `dotnet publish -c Release -r linux-x64` (or `win-x64`) on the Desktop project produces a self-contained ReadyToRun build that runs without .NET installed (not Native AOT).
 - A settings menu, opened with **Settings** in the pause menu, with a page for player settings and an Advanced page. Changes apply immediately (worker threads after a restart) and are saved when you leave the menu. If saving fails, the menu says so and the game carries on. A settings file the game could not fully use is copied to `settings.json.bak` before it is first replaced, and a linked settings file is updated without replacing the link.
 - An **Invert mouse Y** setting (`GameSettings.InvertMouseY`, off by default), and a **Reset page** button that returns the settings on the current menu page to their defaults.
 - `SettingsMenu`, `SettingsPage`, `SettingsMenuLayout`, `SettingsMenuAction` and `MenuLabel` (Application), `NerdcraftGame.Settings` and `SettingsSaveError`, an optional settings store for `NerdcraftGame`, `RaylibWindow.Apply` and `RaylibRenderer.Mipmaps`.
