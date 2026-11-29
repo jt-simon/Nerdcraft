@@ -45,12 +45,16 @@ internal sealed class SqliteMaintenance(TimeProvider time)
 
         if (result != "ok")
         {
-            string? newest = Directory.Exists(backupDirectory) ? Backups(backupDirectory).LastOrDefault() : null;
+            string? newest = NewestBackup(backupDirectory);
             throw new InvalidDataException(
                 $"The world database failed its integrity check after an unclean shutdown ({result}). "
                 + (newest is null ? "There is no backup." : $"The newest backup is {newest}."));
         }
     }
+
+    /// <summary>The path of the newest backup in <paramref name="backupDirectory"/>, or null when there is none.</summary>
+    public static string? NewestBackup(string backupDirectory)
+        => Directory.Exists(backupDirectory) ? Backups(backupDirectory).LastOrDefault() : null;
 
     /// <summary>True when no backup was made yet, or the last one is at least <see cref="BackupInterval"/> old.</summary>
     public bool IsBackupDue(string? lastBackupUtc)

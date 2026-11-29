@@ -58,6 +58,16 @@ public class InventoryTests
         Assert.True(inventory.GetSlot(0).IsEmpty);
     }
 
+    [Fact]
+    public void SetSlot_CountAboveMaxStack_ThrowsAndLeavesTheSlot()
+    {
+        Inventory inventory = new();
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => inventory.SetSlot(0, new ItemStack(BlockTypes.Sand, Inventory.MaxStack + 1)));
+
+        Assert.True(inventory.GetSlot(0).IsEmpty);
+    }
+
     [Theory]
     [InlineData(0, 1, 1)]
     [InlineData(8, 1, 0)]

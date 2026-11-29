@@ -15,6 +15,7 @@ string worldDirectory = Path.Combine(
 string settingsPath = Path.Combine(
     Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData, Environment.SpecialFolderOption.DoNotVerify), "Nerdcraft", "settings.json");
 JsonSettingsStore settingsStore = new(settingsPath);
+bool respawn = args.Contains("--respawn"); // The way out when the saved spot keeps the game from running.
 GameSettings settings;
 SqliteWorld world;
 
@@ -52,7 +53,19 @@ try
     }
 
     // A saved world keeps the seed and height range it was created with.
-    NerdcraftGame game = NerdcraftGame.Create(settings with { Seed = world.Seed, Bounds = world.Bounds }, world.Chunks(0), settingsStore);
+    NerdcraftGame game;
+    try
+    {
+        game = NerdcraftGame.Create(
+            settings with { Seed = world.Seed, Bounds = world.Bounds }, world.Chunks(0), settingsStore, world.Players, respawn);
+    }
+    catch (Exception exception)
+    {
+        // For example an unreadable saved player. The world is still closed properly.
+        Report(exception);
+        await GuardAsync(world.DisposeAsync);
+        return 1;
+    }
 
     int exitCode = Guard(() =>
     {
@@ -76,6 +89,10 @@ try
             game.Render(renderer);
         }
     });
+    if (exitCode != 0)
+    {
+        Console.Error.WriteLine("If this keeps happening where you are, start the game with --respawn to return to spawn.");
+    }
 
     // Whatever happened above, the game saves its edits and stops its workers first; only then is the world closed.
     exitCode |= await GuardAsync(game.DisposeAsync);

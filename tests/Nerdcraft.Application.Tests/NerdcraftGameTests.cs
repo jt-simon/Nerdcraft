@@ -11,6 +11,7 @@ using Nerdcraft.Application.Streaming;
 using Nerdcraft.Application.Tests.Support;
 using Nerdcraft.Application.Ui;
 using Nerdcraft.Domain.Blocks;
+using Nerdcraft.Domain.Items;
 using Nerdcraft.Domain.Physics;
 using Nerdcraft.Domain.World;
 
@@ -188,6 +189,122 @@ public class NerdcraftGameTests
 
         Assert.Equal(1, store.SaveCount(position));
         await game.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Update_AutosaveWithUnchangedPlayer_DoesNotSaveItAgain()
+    {
+        InMemoryPlayerStore players = new();
+        GameSettings settings = new() { RenderDistance = 0, Bounds = TestWorlds.OneRow, AutosaveSeconds = 5f };
+        NerdcraftGame game = new(settings, new InlineChunkWorkQueue(new HalfSlabGenerator(), new CulledChunkMesher()), new VoxelWorld(), playerStore: players);
+
+        // No simulation time passes, so the player cannot move between the two autosaves.
+        game.Update(default, 0f, 6f);
+        game.Update(default, 0f, 6f);
+
+        Assert.Equal(1, players.SaveCount);
+        await game.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task DisposeAsync_PlayerTurned_SavesThePlayer()
+    {
+        InMemoryPlayerStore players = new();
+        GameSettings settings = new() { RenderDistance = 0, Bounds = TestWorlds.OneRow, MouseSensitivity = 0.5f };
+        NerdcraftGame game = new(settings, new InlineChunkWorkQueue(new HalfSlabGenerator(), new CulledChunkMesher()), new VoxelWorld(), playerStore: players);
+        game.Update(new InputState(Vector2.Zero, new Vector2(20f, -10f), false, false), 0f);
+
+        await game.DisposeAsync();
+
+        SavedPlayer? saved = players.Load(NerdcraftGame.LocalPlayerId);
+        Assert.NotNull(saved);
+        Assert.Equal((10f, 5f), (saved.YawDegrees, saved.PitchDegrees));
+    }
+
+    [Fact]
+    public async Task Constructor_SavedPlayer_RestoresPositionLookFlightAndHotbar()
+    {
+        SavedPlayer saved = FlyingPlayer(new Vector3(100.5f, 80f, -40.5f));
+        InMemoryPlayerStore players = new();
+        players.Save(NerdcraftGame.LocalPlayerId, saved);
+        NerdcraftGame game = new(
+            new GameSettings { RenderDistance = 0, Bounds = TestWorlds.OneRow, MouseSensitivity = 0.5f },
+            new InlineChunkWorkQueue(new HalfSlabGenerator(), new CulledChunkMesher()), new VoxelWorld(), playerStore: players);
+        game.Update(new InputState(Vector2.Zero, new Vector2(20f, 0f), false, false), 0f);
+
+        await game.DisposeAsync();
+
+        // What the game saves back is what it restored, turned by 10 degrees.
+        Assert.Equal(saved with { YawDegrees = 145f }, players.Load(NerdcraftGame.LocalPlayerId));
+    }
+
+    [Fact]
+    public async Task DisposeAsync_RestoredPlayerUnchanged_DoesNotSaveItAgain()
+    {
+        InMemoryPlayerStore players = new();
+        players.Save(NerdcraftGame.LocalPlayerId, FlyingPlayer(new Vector3(100.5f, 80f, -40.5f)));
+        NerdcraftGame game = new(
+            new GameSettings { RenderDistance = 0, Bounds = TestWorlds.OneRow },
+            new InlineChunkWorkQueue(new HalfSlabGenerator(), new CulledChunkMesher()), new VoxelWorld(), playerStore: players);
+
+        await game.DisposeAsync();
+
+        Assert.Equal(1, players.SaveCount);
+    }
+
+    [Theory]
+    [InlineData(true, 80f)] // Asked to respawn.
+    [InlineData(false, -100f)] // Below the world and not flying, so falling forever.
+    public async Task Constructor_RespawnOrSavedBelowWorld_StartsAtSpawnWithTheHotbar(bool respawn, float savedY)
+    {
+        SavedPlayer saved = FlyingPlayer(new Vector3(100.5f, savedY, -40.5f)) with { Flying = respawn, Noclip = false };
+        InMemoryPlayerStore players = new();
+        players.Save(NerdcraftGame.LocalPlayerId, saved);
+        NerdcraftGame game = new(
+            new GameSettings { RenderDistance = 0, Bounds = TestWorlds.OneRow },
+            new InlineChunkWorkQueue(new HalfSlabGenerator(), new CulledChunkMesher()), new VoxelWorld(), spawnHeight: 56f,
+            playerStore: players, respawn: respawn);
+
+        await game.DisposeAsync();
+
+        Assert.Equal(
+            saved with { Position = new Vector3(8.5f, 56f, 8.5f), YawDegrees = 0f, PitchDegrees = 0f, Flying = false },
+            players.Load(NerdcraftGame.LocalPlayerId));
+    }
+
+    [Fact]
+    public async Task Update_EditedChunkUnloads_SavesThePlayerInTheSameFrame()
+    {
+        InMemoryChunkStore store = new();
+        ChunkPosition position = new(0, 0, 0);
+        VoxelWorld world = new();
+        InMemoryPlayerStore players = new();
+        players.Save(NerdcraftGame.LocalPlayerId, FlyingPlayer(new Vector3(8.5f, 8f, 8.5f)) with { YawDegrees = 90f });
+        NerdcraftGame game = new(
+            new GameSettings { RenderDistance = 0, Bounds = TestWorlds.OneRow },
+            new InlineChunkWorkQueue(new HalfSlabGenerator(), new CulledChunkMesher(), store), world, store: store, playerStore: players);
+        game.Update(default, 0f, 0f); // Requests the terrain; the next update installs it.
+        game.Update(default, 0f, 0f);
+        Assert.True(world.SetBlock(new BlockPosition(1, Chunk.Size - 1, 1), BlockTypes.Stone));
+        InputState forward = new(new Vector2(0f, 1f), Vector2.Zero, false, false);
+
+        // Flies east until the edited chunk unloads. No real time passes, so no autosave is due.
+        for (int frame = 0; frame < 200 && store.SaveCount(position) == 0; frame++)
+        {
+            Assert.Equal(1, players.SaveCount);
+            game.Update(forward, 0.05f, 0f);
+        }
+
+        Assert.Equal(1, store.SaveCount(position));
+        Assert.Equal(2, players.SaveCount);
+        await game.DisposeAsync();
+    }
+
+    private static SavedPlayer FlyingPlayer(Vector3 position)
+    {
+        ItemStack[] slots = new ItemStack[Inventory.SlotCount];
+        slots[3] = new ItemStack(BlockTypes.Sand, 12);
+        return new SavedPlayer(0, position, 135f, -20f, Flying: true, Noclip: true, SelectedSlot: 3, slots);
     }
 
     [Fact]

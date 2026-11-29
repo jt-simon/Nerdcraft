@@ -39,6 +39,25 @@ public sealed class Inventory
         return _slots[slot];
     }
 
+    /// <summary>
+    /// Replaces the contents of <paramref name="slot"/>, for example when restoring a saved hotbar. A stack of air or of no blocks
+    /// empties the slot.
+    /// </summary>
+    /// <param name="slot">The slot to fill.</param>
+    /// <param name="stack">What the slot should hold.</param>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="slot"/> is outside [0, <see cref="SlotCount"/>), or the count of <paramref name="stack"/> is outside
+    /// [0, <see cref="MaxStack"/>].
+    /// </exception>
+    public void SetSlot(int slot, ItemStack stack)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(slot);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(slot, SlotCount);
+        ArgumentOutOfRangeException.ThrowIfNegative(stack.Count, nameof(stack));
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(stack.Count, MaxStack, nameof(stack));
+        _slots[slot] = stack.IsEmpty ? default : stack;
+    }
+
     /// <summary>Selects <paramref name="slot"/>; an index outside the hotbar is ignored.</summary>
     public void Select(int slot)
     {

@@ -383,6 +383,12 @@ public sealed class ChunkStreamer(VoxelWorld world, IChunkWorkQueue queue, GameS
     }
 
     /// <summary>
+    /// How many chunks have been saved to the store so far, on unload or by <see cref="SaveModified"/>. A caller that must save
+    /// something with the chunks, such as the player, can tell from a change that there is something to save it with.
+    /// </summary>
+    public long ChunksSaved { get; private set; }
+
+    /// <summary>
     /// Saves every edited chunk to the store and marks it saved, so each edit is written once. Does nothing without a store.
     /// Only copies the blocks and queues them, so it is cheap enough to call from the frame loop.
     /// </summary>
@@ -410,6 +416,7 @@ public sealed class ChunkStreamer(VoxelWorld world, IChunkWorkQueue queue, GameS
         {
             store.Save(position, chunk.Blocks);
             world.MarkSaved(position);
+            ChunksSaved++;
         }
     }
 

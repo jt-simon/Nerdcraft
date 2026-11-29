@@ -14,6 +14,7 @@ using Nerdcraft.Application.Settings;
 using Nerdcraft.Application.Streaming;
 using Nerdcraft.Application.Ui;
 using Nerdcraft.Domain.Entities;
+using Nerdcraft.Domain.Items;
 using Nerdcraft.Domain.Physics;
 using Nerdcraft.Domain.World;
 using Nerdcraft.Domain.World.Generation;
@@ -37,6 +38,9 @@ public sealed class NerdcraftGame : IAsyncDisposable
     // Grows the outline a little past the block so its lines do not fight the block's own faces for depth.
     private const float OutlineMargin = 0.002f;
 
+    /// <summary>The id under which the player of a single-player game is stored in an <see cref="IPlayerStore"/>.</summary>
+    public const string LocalPlayerId = "local";
+
     private GameSettings _settings;
     private readonly int _startupWorkerCount;
     private readonly SettingsSaver? _settingsSaver;
@@ -46,6 +50,9 @@ public sealed class NerdcraftGame : IAsyncDisposable
     private readonly BlockInteractor _interactor;
     private readonly ChunkStreamer _streamer;
     private readonly IAsyncDisposable? _workQueue;
+    private readonly IPlayerStore? _playerStore;
+    private SavedPlayer? _lastSavedPlayer; // What the player store holds; null when it holds nothing for this player.
+    private long _chunksSavedWithPlayer; // The streamer's count of saved chunks at the last player save.
     private float _farPlane;
     private DistanceFog _distanceFog;
     private bool _showDebug;
@@ -59,7 +66,7 @@ public sealed class NerdcraftGame : IAsyncDisposable
     /// <param name="settings">Configuration for streaming and the camera.</param>
     /// <param name="workQueue">Background worker port used for terrain generation and meshing.</param>
     /// <param name="world">The world to populate and draw.</param>
-    /// <param name="spawnHeight">World Y of the player's feet at the start, above the block column at X = 8, Z = 8. Must clear the terrain there; the player holds still until the chunk under them has loaded, then falls.</param>
+    /// <param name="spawnHeight">World Y of the player's feet at the start, above the block column at X = 8, Z = 8. Must clear the terrain there; the player holds still until the chunk under them has loaded, then falls. A saved player from <paramref name="playerStore"/> starts where it was saved instead, except as described there and under <paramref name="respawn"/>.</param>
     /// <param name="store">
     /// Optional chunk storage. Edited chunks are saved to it every <see cref="GameSettings.AutosaveSeconds"/>, when they unload, and on
     /// <see cref="DisposeAsync"/>. The caller owns the store and disposes it after this game; it should be the same store the work queue reads.
@@ -68,10 +75,31 @@ public sealed class NerdcraftGame : IAsyncDisposable
     /// Optional settings storage, assumed to hold <paramref name="settings"/>. Changes made in the settings menu are saved to it,
     /// off the calling thread, when the player leaves that menu and on <see cref="DisposeAsync"/>.
     /// </param>
+    /// <param name="playerStore">
+    /// Optional player storage for this world. The player saved under <see cref="LocalPlayerId"/> is read here, on the calling thread,
+    /// and restored: position, look direction, flight and noclip (as far as the player's abilities allow) and the hotbar. The player is
+    /// saved to it every <see cref="GameSettings.AutosaveSeconds"/> and on <see cref="DisposeAsync"/> when something saved has changed,
+    /// and also whenever edited chunks have been saved, including as they unload. A saved player who is below the world and not flying
+    /// starts at the spawn point instead.
+    /// The caller owns the store and disposes it after this game.
+    /// </param>
+    /// <param name="respawn">
+    /// True to start a saved player at the spawn point, standing and looking the default way, but with their saved hotbar. A way out
+    /// when the place they were saved keeps the game from running.
+    /// </param>
     /// <exception cref="ArgumentOutOfRangeException">A value in <paramref name="settings"/> is out of range.</exception>
+    /// <exception cref="InvalidDataException">The saved player is unreadable.</exception>
+    /// <exception cref="IOException">The saved player cannot be read.</exception>
     public NerdcraftGame(
         GameSettings settings, IChunkWorkQueue workQueue, VoxelWorld world, float spawnHeight = 56f, IChunkStore? store = null,
-        ISettingsStore? settingsStore = null)
+        ISettingsStore? settingsStore = null, IPlayerStore? playerStore = null, bool respawn = false)
+        : this(settings, workQueue, world, spawnHeight, store, settingsStore, playerStore, playerStore?.Load(LocalPlayerId), respawn)
+    {
+    }
+
+    private NerdcraftGame(
+        GameSettings settings, IChunkWorkQueue workQueue, VoxelWorld world, float spawnHeight, IChunkStore? store,
+        ISettingsStore? settingsStore, IPlayerStore? playerStore, SavedPlayer? saved, bool respawn)
     {
         settings.Validate();
         _settings = settings;
@@ -80,12 +108,79 @@ public sealed class NerdcraftGame : IAsyncDisposable
         _world = world;
         _workQueue = workQueue as IAsyncDisposable;
         _streamer = new ChunkStreamer(world, workQueue, settings, store);
-        _player = new LocalPlayer(
-            PlayerState.Spawn(new Vector3(8.5f, spawnHeight, 8.5f)), world, settings.Bounds,
-            new PlayerAbilities(CanFly: true, CanNoclip: true));
+        _playerStore = playerStore;
+        _lastSavedPlayer = saved;
+        PlayerAbilities abilities = new(CanFly: true, CanNoclip: true);
+        _player = new LocalPlayer(StartingState(saved, spawnHeight, settings.Bounds, abilities, respawn), world, settings.Bounds, abilities);
         _player.ApplySettings(settings.ViewBobbing, settings.MouseSensitivity, settings.InvertMouseY);
         _interactor = new BlockInteractor(world);
+        if (saved is not null)
+        {
+            RestoreHotbar(_interactor.Inventory, saved);
+        }
+
         (_farPlane, _distanceFog) = ViewDistance(settings.RenderDistance);
+    }
+
+    private static PlayerState StartingState(
+        SavedPlayer? saved, float spawnHeight, WorldBounds bounds, PlayerAbilities abilities, bool respawn)
+    {
+        PlayerState spawn = PlayerState.Spawn(new Vector3(8.5f, spawnHeight, 8.5f));
+        if (saved is null || respawn)
+        {
+            return spawn;
+        }
+
+        bool noclip = saved.Noclip && abilities.CanNoclip;
+        bool flying = noclip || (saved.Flying && abilities.CanFly);
+
+        // Nothing is below the world, so a player there who is not flying would fall forever.
+        if (!flying && saved.Position.Y < bounds.MinY)
+        {
+            return spawn;
+        }
+
+        PlayerState restored = PlayerState.Spawn(saved.Position, saved.YawDegrees, saved.PitchDegrees);
+        return restored with { Noclip = noclip, Flying = flying };
+    }
+
+    private static void RestoreHotbar(Inventory inventory, SavedPlayer saved)
+    {
+        for (int slot = 0; slot < saved.Slots.Count; slot++)
+        {
+            inventory.SetSlot(slot, saved.Slots[slot]);
+        }
+
+        inventory.Select(saved.SelectedSlot);
+    }
+
+    private void SavePlayer()
+    {
+        if (_playerStore is null)
+        {
+            return;
+        }
+
+        Inventory inventory = _interactor.Inventory;
+        ItemStack[] slots = new ItemStack[Inventory.SlotCount];
+        for (int slot = 0; slot < slots.Length; slot++)
+        {
+            slots[slot] = inventory.GetSlot(slot);
+        }
+
+        SavedPlayer current = new(
+            Dimension: 0, _player.State.Position, _player.YawDegrees, _player.PitchDegrees, _player.State.Flying,
+            _player.State.Noclip, inventory.SelectedSlot, slots);
+
+        // An unchanged player is not saved again, so an idle game leaves the store idle. After a chunk save it is saved anyway,
+        // because the store may hold the chunks back until then.
+        long chunksSaved = _streamer.ChunksSaved;
+        if (chunksSaved != _chunksSavedWithPlayer || !current.Equals(_lastSavedPlayer))
+        {
+            _playerStore.Save(LocalPlayerId, current);
+            _lastSavedPlayer = current;
+            _chunksSavedWithPlayer = chunksSaved;
+        }
     }
 
     private static (float FarPlane, DistanceFog Fog) ViewDistance(int renderDistance)
@@ -98,20 +193,27 @@ public sealed class NerdcraftGame : IAsyncDisposable
 
     /// <summary>
     /// Creates a game with the default wiring: heightmap terrain, culled meshing, and a threaded <see cref="ChunkPipeline"/>.
-    /// The player starts standing on the terrain surface, or on the sea if that is higher, at X = 8, Z = 8.
+    /// A new player starts standing on the terrain surface, or on the sea if that is higher, at X = 8, Z = 8; a saved one is restored.
     /// </summary>
     /// <param name="settings">Configuration for streaming and the camera.</param>
     /// <param name="store">Optional chunk storage to load chunks from and save them to; the caller owns it and disposes it after the game.</param>
     /// <param name="settingsStore">Optional settings storage that menu changes are saved to; see the constructor.</param>
+    /// <param name="playerStore">Optional player storage of the same world as <paramref name="store"/>; see the constructor.</param>
+    /// <param name="respawn">True to start a saved player at the spawn point with their saved hotbar; see the constructor.</param>
     /// <exception cref="ArgumentOutOfRangeException">A value in <paramref name="settings"/> is out of range.</exception>
-    public static NerdcraftGame Create(GameSettings settings, IChunkStore? store = null, ISettingsStore? settingsStore = null)
+    /// <exception cref="InvalidDataException">The saved player is unreadable.</exception>
+    /// <exception cref="IOException">The saved player cannot be read.</exception>
+    public static NerdcraftGame Create(
+        GameSettings settings, IChunkStore? store = null, ISettingsStore? settingsStore = null, IPlayerStore? playerStore = null,
+        bool respawn = false)
     {
         settings.Validate();
+        SavedPlayer? saved = playerStore?.Load(LocalPlayerId); // Before the workers start, so a failure leaves none running.
         HeightmapTerrainGenerator generator = new(settings.Seed, settings.Bounds);
         ChunkPipeline pipeline = new(generator, new CulledChunkMesher(), settings.WorkerCount, settings.Bounds, store: store);
         return new NerdcraftGame(
             settings, pipeline, new VoxelWorld(), Math.Max(generator.SurfaceHeight(8, 8), HeightmapTerrainGenerator.SeaLevel) + 1, store,
-            settingsStore);
+            settingsStore, playerStore, saved, respawn);
     }
 
     /// <summary>True while the pause or settings menu is open. The host should release the cursor then, and capture it otherwise.</summary>
@@ -144,7 +246,8 @@ public sealed class NerdcraftGame : IAsyncDisposable
 
     /// <summary>
     /// Advances the player by <paramref name="deltaSeconds"/> and requests any chunks they now need. Every <see cref="GameSettings.AutosaveSeconds"/>
-    /// of real time it also saves edited chunks to the chunk store, if there is one. Leaving the settings menu after a change starts
+    /// of real time it also saves edited chunks to the chunk store and then the player to the player store, where there is one. When
+    /// edited chunks are saved as they unload, it saves the player in the same call. Leaving the settings menu after a change starts
     /// saving the settings, without waiting for it. Does not touch the renderer.
     /// </summary>
     /// <param name="input">
@@ -163,7 +266,7 @@ public sealed class NerdcraftGame : IAsyncDisposable
     /// passes 0 never autosaves.
     /// </param>
     /// <exception cref="Exception">
-    /// Rethrows a failure of the chunk store (for example a full disk) when saving or unloading chunks, and a settings store
+    /// Rethrows a failure of the chunk or player store (for example a full disk) when saving or unloading, and a settings store
     /// failure other than <see cref="IOException"/> or <see cref="UnauthorizedAccessException"/>, which are reported in
     /// <see cref="SettingsSaveError"/> instead.
     /// </exception>
@@ -241,6 +344,11 @@ public sealed class NerdcraftGame : IAsyncDisposable
         {
             _secondsSinceSave = 0f;
             _streamer.SaveModified();
+            SavePlayer();
+        }
+        else if (_streamer.ChunksSaved != _chunksSavedWithPlayer)
+        {
+            SavePlayer(); // Chunks were saved as they unloaded; the player is committed with them.
         }
 
         StreamingMetrics.RecordElapsed(UpdateTime, started);
@@ -379,13 +487,13 @@ public sealed class NerdcraftGame : IAsyncDisposable
     }
 
     /// <summary>
-    /// Saves edited chunks to the store, discards any staged CPU mesh, stops background workers and waits for them to finish.
+    /// Saves edited chunks to the chunk store and then the player to the player store, discards any staged CPU mesh, stops background workers and waits for them to finish.
     /// Call when frames have stopped. The renderer's owner is responsible for releasing its remaining GPU resources, and the
-    /// store's owner for disposing the store afterwards. Unsaved settings changes are saved too, after the chunks, and waited for;
+    /// stores' owner for disposing them afterwards. Unsaved settings changes are saved too, after the world, and waited for;
     /// check <see cref="SettingsSaveError"/> afterwards.
     /// </summary>
     /// <exception cref="Exception">
-    /// Rethrows a failure of the chunk store while saving, after the workers have stopped, and a settings store failure other than
+    /// Rethrows a failure of the chunk or player store while saving, after the workers have stopped, and a settings store failure other than
     /// <see cref="IOException"/> or <see cref="UnauthorizedAccessException"/>. When both the world and the settings fail, the
     /// world's failure is thrown and the settings failure is left in <see cref="SettingsSaveError"/>.
     /// </exception>
@@ -421,7 +529,9 @@ public sealed class NerdcraftGame : IAsyncDisposable
     {
         try
         {
+            // The player goes after the chunks, so it is not stored ahead of the ground it stands on.
             _streamer.SaveModified();
+            SavePlayer();
         }
         finally
         {
