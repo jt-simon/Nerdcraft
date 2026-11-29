@@ -30,8 +30,8 @@ public sealed class FakeRenderer : IRenderer
     /// <summary>Overlay passed to each <see cref="EndFrame"/>; null when the debug overlay was hidden.</summary>
     public List<DebugOverlay?> DebugOverlays { get; } = [];
 
-    /// <summary>Pause menu passed to each <see cref="EndFrame"/>; null when the menu was hidden.</summary>
-    public List<PauseMenuView?> Menus { get; } = [];
+    /// <summary>Menu passed to each <see cref="EndFrame"/>; null when no menu was shown.</summary>
+    public List<MenuView?> Menus { get; } = [];
 
     public List<MeshHandle> TranslucentDraws { get; } = [];
 
@@ -86,7 +86,7 @@ public sealed class FakeRenderer : IRenderer
     /// <summary>HUD passed to each <see cref="EndFrame"/>; null when the HUD was hidden.</summary>
     public List<HudView?> Huds { get; } = [];
 
-    public void EndFrame(HudView? hud, DebugOverlay? debug, PauseMenuView? menu)
+    public void EndFrame(HudView? hud, DebugOverlay? debug, MenuView? menu)
     {
         Huds.Add(hud);
         Crosshairs.Add(hud?.Crosshair ?? false);

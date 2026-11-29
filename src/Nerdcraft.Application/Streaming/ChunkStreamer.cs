@@ -41,13 +41,31 @@ public sealed class ChunkStreamer(VoxelWorld world, IChunkWorkQueue queue, GameS
     private int _drawFrame;
     private readonly List<ChunkPosition> _unloadScratch = [];
     private readonly List<ChunkPosition> _saveScratch = [];
-    private readonly (int Dx, int Dz)[] _loadOffsets = BuildLoadOffsets(settings.RenderDistance);
+    private GameSettings _settings = settings;
+    private (int Dx, int Dz)[] _loadOffsets = BuildLoadOffsets(settings.RenderDistance);
     private (int X, int Z)? _lastCameraChunk;
 
     // The scan in RequestWork only has new work to find after one of these changes: the camera crossing a chunk border,
     // the world changing (Revision), or a mesh request finishing or being refused. Otherwise it is skipped.
     private int _scannedRevision = -1;
     private bool _rescan = true;
+
+    /// <summary>
+    /// Switches to new settings. The per-frame budgets apply from the next call. After a render distance change, the next
+    /// <see cref="Update"/> unloads and requests chunks for the new radius. The world bounds must not change.
+    /// </summary>
+    /// <param name="next">Valid settings.</param>
+    internal void ApplySettings(GameSettings next)
+    {
+        if (next.RenderDistance != _settings.RenderDistance)
+        {
+            _loadOffsets = BuildLoadOffsets(next.RenderDistance);
+            _lastCameraChunk = null; // Treated as a camera move, which unloads and rescans.
+            _rescan = true;
+        }
+
+        _settings = next;
+    }
 
     /// <summary>
     /// Unloads chunks that left range, installs finished terrain, and requests new work around the camera. Makes no
@@ -87,8 +105,8 @@ public sealed class ChunkStreamer(VoxelWorld world, IChunkWorkQueue queue, GameS
         int uploads = 0;
         // Bounds results examined per frame, stale ones included. No more than one frame's requests plus one frame's
         // uploads can be useful, so this drains the queue at the rate it fills without a dedicated setting.
-        long remainingResults = (long)settings.MaxMeshRequestsPerFrame + settings.MaxUploadsPerFrame;
-        while (uploads < settings.MaxUploadsPerFrame && remainingResults-- > 0)
+        long remainingResults = (long)_settings.MaxMeshRequestsPerFrame + _settings.MaxUploadsPerFrame;
+        while (uploads < _settings.MaxUploadsPerFrame && remainingResults-- > 0)
         {
             if (_stagedMesh is null)
             {
@@ -126,7 +144,7 @@ public sealed class ChunkStreamer(VoxelWorld world, IChunkWorkQueue queue, GameS
             MeshHandle? translucent = null;
             if (mesh.Translucent.VertexCount > 0)
             {
-                if (uploads == settings.MaxUploadsPerFrame)
+                if (uploads == _settings.MaxUploadsPerFrame)
                 {
                     break; // Keep the current handles visible until both replacements are ready.
                 }
@@ -150,7 +168,7 @@ public sealed class ChunkStreamer(VoxelWorld world, IChunkWorkQueue queue, GameS
         UploadCalls.Record(uploads);
         long releaseStarted = StreamingMetrics.Start(ReleaseTime);
         int releases = 0;
-        long releaseLimit = 2L * settings.MaxUploadsPerFrame; // One completed replacement can retire both old materials.
+        long releaseLimit = 2L * _settings.MaxUploadsPerFrame; // One completed replacement can retire both old materials.
         while (releases < releaseLimit && _pendingRelease.TryPeek(out MeshHandle handle))
         {
             renderer.ReleaseMesh(handle);
@@ -335,7 +353,7 @@ public sealed class ChunkStreamer(VoxelWorld world, IChunkWorkQueue queue, GameS
     private void UnloadDistantChunks(int cameraX, int cameraZ)
     {
         // Unload farther out than we load, so a camera hovering at a boundary doesn't thrash.
-        long unloadRadius = (long)settings.RenderDistance + 1;
+        long unloadRadius = (long)_settings.RenderDistance + 1;
         foreach (ChunkPosition position in _entries.Keys)
         {
             if (DistanceSquared((long)position.X - cameraX, (long)position.Z - cameraZ) > unloadRadius * unloadRadius)
@@ -397,7 +415,7 @@ public sealed class ChunkStreamer(VoxelWorld world, IChunkWorkQueue queue, GameS
 
     private void InstallGeneratedChunks()
     {
-        for (int processed = 0; processed < settings.MaxChunkInstallsPerFrame && queue.TryTakeGenerated(out GeneratedChunk result); processed++)
+        for (int processed = 0; processed < _settings.MaxChunkInstallsPerFrame && queue.TryTakeGenerated(out GeneratedChunk result); processed++)
         {
             try
             {
@@ -421,19 +439,19 @@ public sealed class ChunkStreamer(VoxelWorld world, IChunkWorkQueue queue, GameS
         int meshRequests = 0;
         foreach ((int dx, int dz) in _loadOffsets)
         {
-            for (int y = settings.Bounds.MinChunkY; y <= settings.Bounds.MaxChunkY; y++)
+            for (int y = _settings.Bounds.MinChunkY; y <= _settings.Bounds.MaxChunkY; y++)
             {
                 ChunkPosition position = new(cameraX + dx, y, cameraZ + dz);
 
                 if (!_entries.TryGetValue(position, out Entry? entry))
                 {
                     // A column is requested whole so its workers share the heightmap; every row gets an entry at once.
-                    if (!queue.TryRequestGenerateColumn(position.X, position.Z, settings.Bounds.MinChunkY, settings.Bounds.MaxChunkY))
+                    if (!queue.TryRequestGenerateColumn(position.X, position.Z, _settings.Bounds.MinChunkY, _settings.Bounds.MaxChunkY))
                     {
                         return false;
                     }
 
-                    for (int row = settings.Bounds.MinChunkY; row <= settings.Bounds.MaxChunkY; row++)
+                    for (int row = _settings.Bounds.MinChunkY; row <= _settings.Bounds.MaxChunkY; row++)
                     {
                         _entries[position with { Y = row }] = new Entry();
                     }
@@ -453,7 +471,7 @@ public sealed class ChunkStreamer(VoxelWorld world, IChunkWorkQueue queue, GameS
 
                 if (NeedsMesh(position, entry) && NeighborsSettled(position, cameraX, cameraZ))
                 {
-                    if (meshRequests == settings.MaxMeshRequestsPerFrame || !TryRequestMesh(position, entry))
+                    if (meshRequests == _settings.MaxMeshRequestsPerFrame || !TryRequestMesh(position, entry))
                     {
                         return false; // Over budget or refused: the scan stops here and runs again next frame.
                     }
@@ -518,10 +536,10 @@ public sealed class ChunkStreamer(VoxelWorld world, IChunkWorkQueue queue, GameS
                 {
                     ChunkPosition neighbor = position.Offset(dx, dy, dz);
                     bool wanted = (dx | dy | dz) != 0
-                        && neighbor.Y >= settings.Bounds.MinChunkY
-                        && neighbor.Y <= settings.Bounds.MaxChunkY
+                        && neighbor.Y >= _settings.Bounds.MinChunkY
+                        && neighbor.Y <= _settings.Bounds.MaxChunkY
                         && DistanceSquared((long)neighbor.X - cameraX, (long)neighbor.Z - cameraZ)
-                            <= (long)settings.RenderDistance * settings.RenderDistance;
+                            <= (long)_settings.RenderDistance * _settings.RenderDistance;
 
                     if (wanted && !(_entries.TryGetValue(neighbor, out Entry? other) && other.Loaded))
                     {

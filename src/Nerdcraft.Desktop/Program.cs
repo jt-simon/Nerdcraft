@@ -1,13 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 using Nerdcraft.Application;
+using Nerdcraft.Application.Ports;
+using Nerdcraft.Persistence.Json;
 using Nerdcraft.Persistence.Sqlite;
 using Nerdcraft.Rendering.Raylib;
 
-// Composition root: the only place the game core, the world storage and a rendering library meet.
+// Composition root: the only place the game core, the settings and world storage and a rendering library meet.
 // The loop runs on the main thread, which owns the graphics context; background workers never touch it.
-string worldDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nerdcraft", "worlds", "default");
-GameSettings defaults = new();
+// DoNotVerify: without it these paths come back empty when the base folder does not exist yet.
+string worldDirectory = Path.Combine(
+    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.DoNotVerify),
+    "Nerdcraft", "worlds", "default");
+string settingsPath = Path.Combine(
+    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData, Environment.SpecialFolderOption.DoNotVerify), "Nerdcraft", "settings.json");
+JsonSettingsStore settingsStore = new(settingsPath);
+GameSettings settings;
 SqliteWorld world;
 
 // Ctrl+C asks the game to quit like Esc > Quit does, so edits are saved. While the world opens (the integrity check can take a
@@ -23,7 +31,14 @@ try
 {
     try
     {
-        world = await SqliteWorld.OpenAsync(worldDirectory, defaults.Seed, defaults.Bounds, cancellationToken: interrupt.Token);
+        SettingsLoadResult loaded = await settingsStore.LoadAsync(new GameSettings(), interrupt.Token);
+        foreach (string problem in loaded.Problems)
+        {
+            Console.Error.WriteLine(problem);
+        }
+
+        settings = loaded.Settings;
+        world = await SqliteWorld.OpenAsync(worldDirectory, settings.Seed, settings.Bounds, cancellationToken: interrupt.Token);
     }
     catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException)
     {
@@ -37,17 +52,27 @@ try
     }
 
     // A saved world keeps the seed and height range it was created with.
-    NerdcraftGame game = NerdcraftGame.Create(defaults with { Seed = world.Seed, Bounds = world.Bounds }, world.Chunks(0));
+    NerdcraftGame game = NerdcraftGame.Create(settings with { Seed = world.Seed, Bounds = world.Bounds }, world.Chunks(0), settingsStore);
 
     int exitCode = Guard(() =>
     {
-        using RaylibWindow window = new("Nerdcraft", 1280, 720);
-        using RaylibRenderer renderer = new(Path.Combine(AppContext.BaseDirectory, "assets", "texturepacks", "default"));
+        using RaylibWindow window = new("Nerdcraft", 1280, 720, settings.MaxFps, settings.VSync);
+        using RaylibRenderer renderer = new(Path.Combine(AppContext.BaseDirectory, "assets", "texturepacks", "default"), settings.Mipmaps);
+        GameSettings applied = game.Settings;
         while (!window.ShouldClose && !game.ExitRequested && !interrupt.IsCancellationRequested)
         {
             // Clamp so a hitch (window drag, debugger) doesn't fling the camera. HUD timers still get the uncapped frame time.
             game.Update(RaylibInput.Read(), Math.Min(window.FrameSeconds, 0.1f), window.FrameSeconds);
             window.Update(captureCursor: !game.IsPaused);
+
+            // The settings menu can change what the window and renderer were created with.
+            if (!ReferenceEquals(applied, game.Settings))
+            {
+                applied = game.Settings;
+                window.Apply(applied.MaxFps, applied.VSync);
+                renderer.Mipmaps = applied.Mipmaps;
+            }
+
             game.Render(renderer);
         }
     });
@@ -55,6 +80,11 @@ try
     // Whatever happened above, the game saves its edits and stops its workers first; only then is the world closed.
     exitCode |= await GuardAsync(game.DisposeAsync);
     exitCode |= await GuardAsync(world.DisposeAsync);
+    if (game.SettingsSaveError is { } saveError)
+    {
+        Console.Error.WriteLine($"Your settings could not be saved to {settingsPath}: {saveError}");
+    }
+
     return exitCode;
 }
 finally

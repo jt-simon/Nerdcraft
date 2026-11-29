@@ -64,8 +64,9 @@ public interface IRenderer
     /// <see langword="null"/>, draws no overlay.
     /// </param>
     /// <param name="menu">
-    /// When set, draws the pause menu last, over the scene and the overlay: the scene dimmed and each button at its
-    /// pixel bounds. When <see langword="null"/>, draws no menu.
+    /// When set, draws a menu last, over the scene and the overlay: the scene dimmed, each label's text centered in its pixel
+    /// bounds, and each button at its pixel bounds with its text centered, highlighted when <see cref="MenuButton.Hovered"/> is set
+    /// and grayed out when <see cref="MenuButton.Enabled"/> is not. When <see langword="null"/>, draws no menu.
     /// </param>
-    void EndFrame(HudView? hud, DebugOverlay? debug, PauseMenuView? menu);
+    void EndFrame(HudView? hud, DebugOverlay? debug, MenuView? menu);
 }
