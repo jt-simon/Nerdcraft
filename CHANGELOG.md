@@ -18,6 +18,10 @@ contain breaking changes.
 - A new world has a name of up to 32 characters and a seed. A whole number is used as typed, any other text always gives the same world, and a blank seed (or **Random seed**) picks one at random.
 - `IWorldCatalog` and `WorldSummary` (Application), the port for managing saved worlds, with `SqliteWorldCatalog`, its SQLite implementation. `WorldSelect`, `WorldChoice`, `WorldNames`, `WorldSeeds` and `WorldSelectMenu` (Application) are the screen and its rules. `InputState` takes optional `TypedText` and `Backspace` values for text fields. `SqliteWorld.OpenExistingAsync` opens a world without ever creating one, and `NerdcraftGame.IgnoreInputFromMenu` keeps the click that started a game, and the pointer's jump, from acting in it.
 
+### Changed
+
+- The game's executable is now `Nerdcraft` (`Nerdcraft.exe` on Windows) instead of `Nerdcraft.Desktop`, and on Windows its properties show the product name, company, copyright and version.
+
 ### Fixed
 
 - Turning a `ChunkPosition` or `BlockPosition` into text, as an error message does, no longer overflows the stack and crashes. Each now shows only its X, Y and Z.
