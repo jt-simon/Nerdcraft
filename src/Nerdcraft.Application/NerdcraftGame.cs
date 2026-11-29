@@ -3,12 +3,14 @@
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Numerics;
+using System.Runtime.ExceptionServices;
 
 using Nerdcraft.Application.Input;
 using Nerdcraft.Application.Meshing;
 using Nerdcraft.Application.Player;
 using Nerdcraft.Application.Ports;
 using Nerdcraft.Application.Rendering;
+using Nerdcraft.Application.Settings;
 using Nerdcraft.Application.Streaming;
 using Nerdcraft.Application.Ui;
 using Nerdcraft.Domain.Entities;
@@ -35,14 +37,17 @@ public sealed class NerdcraftGame : IAsyncDisposable
     // Grows the outline a little past the block so its lines do not fight the block's own faces for depth.
     private const float OutlineMargin = 0.002f;
 
-    private readonly GameSettings _settings;
+    private GameSettings _settings;
+    private readonly int _startupWorkerCount;
+    private readonly SettingsSaver? _settingsSaver;
+    private SettingsPage? _settingsPage; // Null unless the settings menu is open, which only happens while paused.
     private readonly VoxelWorld _world;
     private readonly LocalPlayer _player;
     private readonly BlockInteractor _interactor;
     private readonly ChunkStreamer _streamer;
     private readonly IAsyncDisposable? _workQueue;
-    private readonly float _farPlane;
-    private readonly DistanceFog _distanceFog;
+    private float _farPlane;
+    private DistanceFog _distanceFog;
     private bool _showDebug;
     private int _ignoreLookFrames;
     private Vector2 _screenSize;
@@ -59,24 +64,36 @@ public sealed class NerdcraftGame : IAsyncDisposable
     /// Optional chunk storage. Edited chunks are saved to it every <see cref="GameSettings.AutosaveSeconds"/>, when they unload, and on
     /// <see cref="DisposeAsync"/>. The caller owns the store and disposes it after this game; it should be the same store the work queue reads.
     /// </param>
+    /// <param name="settingsStore">
+    /// Optional settings storage, assumed to hold <paramref name="settings"/>. Changes made in the settings menu are saved to it,
+    /// off the calling thread, when the player leaves that menu and on <see cref="DisposeAsync"/>.
+    /// </param>
     /// <exception cref="ArgumentOutOfRangeException">A value in <paramref name="settings"/> is out of range.</exception>
-    public NerdcraftGame(GameSettings settings, IChunkWorkQueue workQueue, VoxelWorld world, float spawnHeight = 56f, IChunkStore? store = null)
+    public NerdcraftGame(
+        GameSettings settings, IChunkWorkQueue workQueue, VoxelWorld world, float spawnHeight = 56f, IChunkStore? store = null,
+        ISettingsStore? settingsStore = null)
     {
         settings.Validate();
         _settings = settings;
+        _startupWorkerCount = settings.WorkerCount;
+        _settingsSaver = settingsStore is null ? null : new SettingsSaver(settingsStore, settings);
         _world = world;
         _workQueue = workQueue as IAsyncDisposable;
         _streamer = new ChunkStreamer(world, workQueue, settings, store);
         _player = new LocalPlayer(
             PlayerState.Spawn(new Vector3(8.5f, spawnHeight, 8.5f)), world, settings.Bounds,
-            new PlayerAbilities(CanFly: true, CanNoclip: true), settings.ViewBobbing, settings.MouseSensitivity);
+            new PlayerAbilities(CanFly: true, CanNoclip: true));
+        _player.ApplySettings(settings.ViewBobbing, settings.MouseSensitivity, settings.InvertMouseY);
         _interactor = new BlockInteractor(world);
-        _farPlane = (settings.RenderDistance + 1) * Chunk.Size * 1.5f;
+        (_farPlane, _distanceFog) = ViewDistance(settings.RenderDistance);
+    }
 
+    private static (float FarPlane, DistanceFog Fog) ViewDistance(int renderDistance)
+    {
         // Chunk columns are centered on the camera's chunk, so leave room for movement within it.
         // At small radii keep enough clear space to interact with nearby blocks.
-        float fogEnd = MathF.Max(0.5f + (0.25f * settings.RenderDistance), settings.RenderDistance - 1.5f) * Chunk.Size;
-        _distanceFog = new DistanceFog(0.75f * fogEnd, fogEnd);
+        float fogEnd = MathF.Max(0.5f + (0.25f * renderDistance), renderDistance - 1.5f) * Chunk.Size;
+        return ((renderDistance + 1) * Chunk.Size * 1.5f, new DistanceFog(0.75f * fogEnd, fogEnd));
     }
 
     /// <summary>
@@ -85,17 +102,33 @@ public sealed class NerdcraftGame : IAsyncDisposable
     /// </summary>
     /// <param name="settings">Configuration for streaming and the camera.</param>
     /// <param name="store">Optional chunk storage to load chunks from and save them to; the caller owns it and disposes it after the game.</param>
+    /// <param name="settingsStore">Optional settings storage that menu changes are saved to; see the constructor.</param>
     /// <exception cref="ArgumentOutOfRangeException">A value in <paramref name="settings"/> is out of range.</exception>
-    public static NerdcraftGame Create(GameSettings settings, IChunkStore? store = null)
+    public static NerdcraftGame Create(GameSettings settings, IChunkStore? store = null, ISettingsStore? settingsStore = null)
     {
         settings.Validate();
         HeightmapTerrainGenerator generator = new(settings.Seed, settings.Bounds);
         ChunkPipeline pipeline = new(generator, new CulledChunkMesher(), settings.WorkerCount, settings.Bounds, store: store);
-        return new NerdcraftGame(settings, pipeline, new VoxelWorld(), Math.Max(generator.SurfaceHeight(8, 8), HeightmapTerrainGenerator.SeaLevel) + 1, store);
+        return new NerdcraftGame(
+            settings, pipeline, new VoxelWorld(), Math.Max(generator.SurfaceHeight(8, 8), HeightmapTerrainGenerator.SeaLevel) + 1, store,
+            settingsStore);
     }
 
-    /// <summary>True while the pause menu is open. The host should release the cursor then, and capture it otherwise.</summary>
+    /// <summary>True while the pause or settings menu is open. The host should release the cursor then, and capture it otherwise.</summary>
     public bool IsPaused { get; private set; }
+
+    /// <summary>
+    /// The settings in effect, which the settings menu changes. The host must apply <see cref="GameSettings.VSync"/>,
+    /// <see cref="GameSettings.MaxFps"/> and <see cref="GameSettings.Mipmaps"/> when they change. A new
+    /// <see cref="GameSettings.WorkerCount"/> takes effect only in a new game.
+    /// </summary>
+    public GameSettings Settings => _settings;
+
+    /// <summary>
+    /// Why the latest finished save of the settings failed, or <see langword="null"/> when it succeeded or there has been none.
+    /// The menus say so while it is set.
+    /// </summary>
+    public string? SettingsSaveError => _settingsSaver?.Error;
 
     /// <summary>True once the player chose Quit in the pause menu. The host should then stop its loop.</summary>
     public bool ExitRequested { get; private set; }
@@ -111,12 +144,14 @@ public sealed class NerdcraftGame : IAsyncDisposable
 
     /// <summary>
     /// Advances the player by <paramref name="deltaSeconds"/> and requests any chunks they now need. Every <see cref="GameSettings.AutosaveSeconds"/>
-    /// of real time it also saves edited chunks to the chunk store, if there is one. Does not touch the renderer.
+    /// of real time it also saves edited chunks to the chunk store, if there is one. Leaving the settings menu after a change starts
+    /// saving the settings, without waiting for it. Does not touch the renderer.
     /// </summary>
     /// <param name="input">
     /// This frame's input. Toggles the debug overlay when <see cref="InputState.ToggleDebug"/> is set, and flight and noclip likewise.
-    /// <see cref="InputState.TogglePause"/> opens or closes the pause menu; while it is open the player stands still, chunks keep
-    /// streaming, and a <see cref="InputState.Click"/> on a button acts on it. Otherwise <see cref="InputState.Break"/> and
+    /// <see cref="InputState.TogglePause"/> opens or closes the pause menu, or goes back to it from the settings menu; while a menu
+    /// is open the player stands still, chunks keep streaming, and a <see cref="InputState.Click"/> on an enabled button acts on it,
+    /// at most one button per click. Otherwise <see cref="InputState.Break"/> and
     /// <see cref="InputState.Place"/> change the targeted block and the hotbar keys change the selected slot; a button held
     /// when the menu closes does nothing until released. Look input is ignored on the frame the menu closes and the two after it,
     /// because the host re-captures the cursor then and the pointer jumps.
@@ -127,7 +162,11 @@ public sealed class NerdcraftGame : IAsyncDisposable
     /// autosave interval, so they keep real time while paused or when <paramref name="deltaSeconds"/> is clamped. A host that always
     /// passes 0 never autosaves.
     /// </param>
-    /// <exception cref="Exception">Rethrows a failure of the chunk store (for example a full disk) when saving or unloading chunks.</exception>
+    /// <exception cref="Exception">
+    /// Rethrows a failure of the chunk store (for example a full disk) when saving or unloading chunks, and a settings store
+    /// failure other than <see cref="IOException"/> or <see cref="UnauthorizedAccessException"/>, which are reported in
+    /// <see cref="SettingsSaveError"/> instead.
+    /// </exception>
     public void Update(InputState input, float deltaSeconds, float uiDeltaSeconds)
     {
         long started = StreamingMetrics.Start(UpdateTime);
@@ -157,20 +196,28 @@ public sealed class NerdcraftGame : IAsyncDisposable
         // HUD timers use real time, so they keep running while the simulation is paused or clamped.
         _interactor.UpdateHover(uiDeltaSeconds);
 
+        _settingsSaver?.Poll();
+
         if (input.TogglePause)
         {
-            SetPaused(!IsPaused);
+            if (_settingsPage is not null)
+            {
+                CloseSettings();
+            }
+            else
+            {
+                SetPaused(!IsPaused);
+            }
         }
         else if (IsPaused && input.Click)
         {
-            PauseMenuView menu = PauseMenu.Layout(_screenSize, _pointer);
-            if (menu.Buttons[PauseMenu.ResumeIndex].Bounds.Contains(_pointer))
+            if (_settingsPage is { } page)
             {
-                SetPaused(false);
+                ClickSettingsMenu(page);
             }
-            else if (menu.Buttons[PauseMenu.QuitIndex].Bounds.Contains(_pointer))
+            else
             {
-                ExitRequested = true;
+                ClickPauseMenu();
             }
         }
 
@@ -225,8 +272,99 @@ public sealed class NerdcraftGame : IAsyncDisposable
         renderer.EndFrame(
             Hud.Layout(_screenSize, _interactor.Inventory, crosshair: !IsPaused, _interactor.HoverText, _interactor.HoverTimer),
             _showDebug ? new DebugOverlay(_player.EyePosition, stats, targetName) : null,
-            IsPaused ? PauseMenu.Layout(_screenSize, _pointer) : null);
+            CurrentMenu());
         StreamingMetrics.RecordElapsed(DrawTime, drawStarted);
+    }
+
+    private MenuView? CurrentMenu()
+    {
+        if (!IsPaused)
+        {
+            return null;
+        }
+
+        return _settingsPage is { } page
+            ? LayoutSettingsMenu(page).View
+            : PauseMenu.Layout(_screenSize, _pointer, SaveFailureNote);
+    }
+
+    private string? SaveFailureNote => SettingsSaveError is null ? null : "Could not save settings";
+
+    private SettingsMenuLayout LayoutSettingsMenu(SettingsPage page)
+    {
+        List<string> notes = [];
+        if (page == SettingsPage.Advanced && _settings.WorkerCount != _startupWorkerCount)
+        {
+            notes.Add("Restart to apply worker threads");
+        }
+
+        if (SaveFailureNote is { } failure)
+        {
+            notes.Add(failure);
+        }
+
+        return SettingsMenu.Layout(_settings, page, _screenSize, _pointer, notes);
+    }
+
+    private void ClickPauseMenu()
+    {
+        MenuView menu = PauseMenu.Layout(_screenSize, _pointer);
+        if (menu.Buttons[PauseMenu.ResumeIndex].Bounds.Contains(_pointer))
+        {
+            SetPaused(false);
+        }
+        else if (menu.Buttons[PauseMenu.SettingsIndex].Bounds.Contains(_pointer))
+        {
+            _settingsPage = SettingsPage.General;
+        }
+        else if (menu.Buttons[PauseMenu.QuitIndex].Bounds.Contains(_pointer))
+        {
+            ExitRequested = true;
+        }
+    }
+
+    private void ClickSettingsMenu(SettingsPage page)
+    {
+        // Resolved against the same layout that is drawn. A disabled button's action has nothing set.
+        SettingsMenuLayout menu = LayoutSettingsMenu(page);
+        for (int i = 0; i < menu.Actions.Count; i++)
+        {
+            if (!menu.View.Buttons[i].Bounds.Contains(_pointer))
+            {
+                continue;
+            }
+
+            SettingsMenuAction action = menu.Actions[i];
+            if (action.Change is { } next)
+            {
+                Apply(next);
+            }
+            else if (action.OpenPage is { } other)
+            {
+                _settingsPage = other;
+            }
+            else if (action.Done)
+            {
+                CloseSettings();
+            }
+
+            return;
+        }
+    }
+
+    private void CloseSettings()
+    {
+        _settingsPage = null;
+        _settingsSaver?.SaveIfChanged(_settings);
+    }
+
+    private void Apply(GameSettings next)
+    {
+        next.Validate();
+        _settings = next;
+        _player.ApplySettings(next.ViewBobbing, next.MouseSensitivity, next.InvertMouseY);
+        (_farPlane, _distanceFog) = ViewDistance(next.RenderDistance);
+        _streamer.ApplySettings(next);
     }
 
     private void SetPaused(bool paused)
@@ -243,10 +381,43 @@ public sealed class NerdcraftGame : IAsyncDisposable
     /// <summary>
     /// Saves edited chunks to the store, discards any staged CPU mesh, stops background workers and waits for them to finish.
     /// Call when frames have stopped. The renderer's owner is responsible for releasing its remaining GPU resources, and the
-    /// store's owner for disposing the store afterwards.
+    /// store's owner for disposing the store afterwards. Unsaved settings changes are saved too, after the chunks, and waited for;
+    /// check <see cref="SettingsSaveError"/> afterwards.
     /// </summary>
-    /// <exception cref="Exception">Rethrows a failure of the chunk store while saving, after the workers have stopped.</exception>
+    /// <exception cref="Exception">
+    /// Rethrows a failure of the chunk store while saving, after the workers have stopped, and a settings store failure other than
+    /// <see cref="IOException"/> or <see cref="UnauthorizedAccessException"/>. When both the world and the settings fail, the
+    /// world's failure is thrown and the settings failure is left in <see cref="SettingsSaveError"/>.
+    /// </exception>
     public async ValueTask DisposeAsync()
+    {
+        // The world comes first: its failure is the one thrown, even if saving the settings then fails too.
+        ExceptionDispatchInfo? worldFailure = null;
+        try
+        {
+            await SaveWorldAndStopAsync();
+        }
+        catch (Exception exception)
+        {
+            worldFailure = ExceptionDispatchInfo.Capture(exception);
+        }
+
+        if (_settingsSaver is not null)
+        {
+            try
+            {
+                await _settingsSaver.FlushAsync(_settings);
+            }
+            catch (Exception exception) when (worldFailure is not null)
+            {
+                _settingsSaver.Report(exception.Message);
+            }
+        }
+
+        worldFailure?.Throw();
+    }
+
+    private async ValueTask SaveWorldAndStopAsync()
     {
         try
         {

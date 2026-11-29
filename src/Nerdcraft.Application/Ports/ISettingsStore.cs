@@ -28,7 +28,12 @@ public interface ISettingsStore
     /// <summary>
     /// Saves the settings, except <see cref="GameSettings.Seed"/> and <see cref="GameSettings.Bounds"/>, replacing earlier ones.
     /// A value equal to that of a new <see cref="GameSettings"/> need not be stored: it then loads as whatever default the caller
-    /// supplies, so it follows later changes to the defaults even if the user chose it. An interrupted save leaves the earlier settings intact rather than a partial result. Do not call it concurrently with itself.
+    /// supplies, so it follows later changes to the defaults even if the user chose it. An interrupted save leaves the earlier
+    /// settings intact rather than a partial result. Before first replacing storage that the latest <see cref="LoadAsync"/> could
+    /// not fully use (unavailable, unreadable, malformed, or holding bad values or content it does not
+    /// know), it keeps a copy of it, and fails without changing it if it
+    /// cannot. Storage reached through a link is updated without replacing the link; a link whose target is missing makes the save
+    /// fail. May be called from any thread, but not concurrently with itself or with a load.
     /// </summary>
     /// <param name="settings">The settings to save. Every value must be in range and finite.</param>
     /// <param name="cancellationToken">Cancels the save.</param>

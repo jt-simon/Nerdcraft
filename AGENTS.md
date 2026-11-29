@@ -94,7 +94,7 @@ this behavior? (3) is it uncovered today?
 - You would change a port interface (`IRenderer`, `IChunkWorkQueue`, `IChunkMesher`, `ITerrainGenerator`,
   `IChunkStore`, `ISettingsStore`) and the task did not clearly require it. If the task does require it, go ahead, but in the same change
   update every implementation and fake (for `IRenderer`: `RaylibRenderer` and `FakeRenderer`; for `IChunkStore`:
-  `SqliteChunkStore` and `InMemoryChunkStore`; for `ISettingsStore`: `JsonSettingsStore`), document the new member's
+  `SqliteChunkStore` and `InMemoryChunkStore`; for `ISettingsStore`: `JsonSettingsStore` and `InMemorySettingsStore`), document the new member's
   contract, and name the signature change in your final summary.
 - You would edit `Directory.*.props`, `.editorconfig`, `global.json`, `.github/` or `AGENTS.md`.
 - You would bump `<Version>` in `Directory.Build.props` or create a git tag. Releases are the maintainer's job.

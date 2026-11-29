@@ -15,14 +15,20 @@ Requires the [.NET 10 SDK](https://dotnet.microsoft.com/download).
 dotnet run --project src/Nerdcraft.Desktop
 ```
 
-WASD move, Space jump (swim up, fly up), Shift sneak (swim down, fly down), double-tap W sprint, F toggle flight, N toggle noclip, mouse look, left button break, right button place, 1-9 / wheel hotbar, F3 debug overlay, Esc pause menu (Resume / Quit, frees the mouse), F11 maximize.
+WASD move, Space jump (swim up, fly up), Shift sneak (swim down, fly down), double-tap W sprint, F toggle flight, N toggle noclip, mouse look, left button break, right button place, 1-9 / wheel hotbar, F3 debug overlay, Esc pause menu (Resume / Settings / Quit, frees the mouse; Esc also leaves Settings), F11 maximize.
 
 Your world is saved automatically (every few seconds and on quit) in `~/.local/share/Nerdcraft/worlds/default` on Linux
 (`%LOCALAPPDATA%\Nerdcraft\worlds\default` on Windows). Delete that folder to start a new world.
 
-Settings are in `~/.config/Nerdcraft/settings.json` on Linux (`%APPDATA%\Nerdcraft\settings.json` on Windows). The game
-creates the file on first launch and reads it at startup, so restart after editing it. The file only needs the settings you
-want to change; the rest follow the game's current defaults. For example:
+Change settings in the pause menu under **Settings** (tuning values are on its **Advanced** page). Changes apply immediately,
+except worker threads, which need a restart, and are saved when you leave the settings menu. **Reset page** returns the
+settings on the page you are viewing to their defaults.
+
+They are stored in `~/.config/Nerdcraft/settings.json` on Linux (`%APPDATA%\Nerdcraft\settings.json` on Windows). The game
+creates the file on first launch and reads it at startup, so restart after editing it by hand (changing settings in the game
+rewrites it). If the game could not use all of your file, including a misspelled setting name (names are case-sensitive), it
+reports that in the terminal and copies the file to `settings.json.bak` before first replacing it. The
+file only needs the settings you want to change; the rest follow the game's current defaults. For example:
 
 ```json
 {
@@ -38,6 +44,7 @@ want to change; the rest follow the game's current defaults. For example:
 | `fovYDegrees` | 70 | above 0, below 180 |
 | `viewBobbing` | `true` | `true` or `false` |
 | `mouseSensitivity` (degrees per pixel) | 0.1 | above 0, up to 10 |
+| `invertMouseY` | `false` | `true` or `false` |
 | `vSync` | `true` | `true` or `false` |
 | `maxFps` | 60 | 0 to 1000; 0 means no cap |
 | `mipmaps` (`false`: sharper distant textures, more shimmer) | `true` | `true` or `false` |

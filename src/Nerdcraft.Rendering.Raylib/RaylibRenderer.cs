@@ -80,19 +80,20 @@ public sealed unsafe class RaylibRenderer : IRenderer, IDisposable
     private readonly int _fogColorLocation;
     private int _nextId;
     private bool _drawingTranslucent;
+    private bool _mipmaps;
 
     /// <summary>
     /// Builds the texture atlas from a texture pack and makes every block mesh use it. For each name in <see cref="BlockPalette.Atlas"/>
     /// it reads <c>textures/&lt;name&gt;.png</c> from <paramref name="texturePackDirectory"/>, scales it to 16 by 16 pixels if it has another
     /// size, and places it in the tile the atlas assigns. A file that is missing or cannot be read leaves its tile magenta; so do unknown
     /// names. Each such file is reported on standard error, and one message says so if the pack has no <c>textures</c> folder.
-    /// With <paramref name="mipmaps"/> set, the atlas has mipmaps averaged within each tile, down to one pixel per tile, so distant
-    /// blocks do not pick up neighboring tiles; without it, the atlas is point-sampled at full size.
+    /// The atlas has mipmaps averaged within each tile, down to one pixel per tile, so distant blocks do not pick up
+    /// neighboring tiles; <see cref="Mipmaps"/> decides whether they are used.
     /// Uses the default material shader if the terrain fog shader is unavailable. Must be called on the thread that owns the window,
     /// after the window is created.
     /// </summary>
     /// <param name="texturePackDirectory">The folder of the pack: the one that contains <c>textures</c>.</param>
-    /// <param name="mipmaps">Whether to use mipmaps, which reduce shimmer on distant blocks but soften them.</param>
+    /// <param name="mipmaps">The initial value of <see cref="Mipmaps"/>.</param>
     public RaylibRenderer(string texturePackDirectory, bool mipmaps = true)
     {
         if (!Directory.Exists(Path.Combine(texturePackDirectory, "textures")))
@@ -135,26 +136,11 @@ public sealed unsafe class RaylibRenderer : IRenderer, IDisposable
             Raylib_cs.Raylib.UnloadImage(tile);
         }
 
-        if (mipmaps)
-        {
-            AddTileSafeMipmaps(ref atlas);
-        }
-
+        // The levels are always built, so mipmaps can be switched while running.
+        AddTileSafeMipmaps(ref atlas);
         _atlasTexture = Raylib_cs.Raylib.LoadTextureFromImage(atlas);
         Raylib_cs.Raylib.UnloadImage(atlas);
-
-        if (mipmaps)
-        {
-            // Pixel-sharp up close; blends between mip levels at a distance to reduce shimmer. Raylib limits sampling to the
-            // uploaded levels. Set both filters because loading a mipmapped texture selects linear ones.
-            Rlgl.TextureParameters(_atlasTexture.Id, Rlgl.TEXTURE_MAG_FILTER, Rlgl.TEXTURE_FILTER_NEAREST);
-            Rlgl.TextureParameters(_atlasTexture.Id, Rlgl.TEXTURE_MIN_FILTER, Rlgl.TEXTURE_FILTER_NEAREST_MIP_LINEAR);
-            Rlgl.TextureParameters(_atlasTexture.Id, Rlgl.TEXTURE_MIPMAP_BIAS_RATIO, MipBiasHundredths);
-        }
-        else
-        {
-            Raylib_cs.Raylib.SetTextureFilter(_atlasTexture, TextureFilter.Point);
-        }
+        Mipmaps = mipmaps;
 
         Raylib_cs.Raylib.SetMaterialTexture(ref _material, MaterialMapIndex.Albedo, _atlasTexture);
 
@@ -176,6 +162,26 @@ public sealed unsafe class RaylibRenderer : IRenderer, IDisposable
         }
 
         Console.Error.WriteLine("Terrain fog shader unavailable. Drawing without distance fog.");
+    }
+
+    /// <summary>
+    /// Whether distant blocks are sampled from mipmaps, which reduces shimmer but softens them; otherwise the atlas is
+    /// point-sampled at full size. Nearby blocks are pixel-sharp either way. Set it only on the window's thread.
+    /// </summary>
+    public bool Mipmaps
+    {
+        get => _mipmaps;
+        set
+        {
+            _mipmaps = value;
+
+            // Raylib limits sampling to the uploaded levels. Both filters are set because loading a mipmapped texture
+            // selects linear ones.
+            Rlgl.TextureParameters(_atlasTexture.Id, Rlgl.TEXTURE_MAG_FILTER, Rlgl.TEXTURE_FILTER_NEAREST);
+            Rlgl.TextureParameters(
+                _atlasTexture.Id, Rlgl.TEXTURE_MIN_FILTER, value ? Rlgl.TEXTURE_FILTER_NEAREST_MIP_LINEAR : Rlgl.TEXTURE_FILTER_NEAREST);
+            Rlgl.TextureParameters(_atlasTexture.Id, Rlgl.TEXTURE_MIPMAP_BIAS_RATIO, value ? MipBiasHundredths : 0);
+        }
     }
 
     /// <inheritdoc/>
@@ -291,10 +297,10 @@ public sealed unsafe class RaylibRenderer : IRenderer, IDisposable
     /// Draws two short bars centered on the screen when the HUD's crosshair is set, then the hotbar: each slot a dark box with
     /// a white border (thicker when selected), an inset picture of the block's texture and its count when above one. Draws the FPS counter,
     /// camera position, chunks drawn / meshed, vertices drawn (in millions) and the targeted block's name, if any, when
-    /// <paramref name="debug"/> is set. When <paramref name="menu"/> is set, dims the frame and draws each button
-    /// with its label centered.
+    /// <paramref name="debug"/> is set. When <paramref name="menu"/> is set, dims the frame and draws each label and each
+    /// button with its text centered.
     /// </remarks>
-    public void EndFrame(HudView? hud, DebugOverlay? debug, PauseMenuView? menu)
+    public void EndFrame(HudView? hud, DebugOverlay? debug, MenuView? menu)
     {
         EndTranslucentPass();
         Raylib_cs.Raylib.EndMode3D();
@@ -318,24 +324,45 @@ public sealed unsafe class RaylibRenderer : IRenderer, IDisposable
             }
         }
 
-        if (menu is { } pause)
+        if (menu is { } open)
         {
-            Raylib_cs.Raylib.DrawRectangle(
-                0, 0, Raylib_cs.Raylib.GetScreenWidth(), Raylib_cs.Raylib.GetScreenHeight(), new Color(0, 0, 0, 150));
-            foreach (MenuButton button in pause.Buttons)
-            {
-                int x = (int)button.Bounds.X;
-                int y = (int)button.Bounds.Y;
-                int width = (int)button.Bounds.Width;
-                int height = (int)button.Bounds.Height;
-                Raylib_cs.Raylib.DrawRectangle(x, y, width, height, button.Hovered ? new Color(110, 110, 110, 255) : new Color(70, 70, 70, 255));
-                Raylib_cs.Raylib.DrawRectangleLines(x, y, width, height, Color.White);
-                int textWidth = Raylib_cs.Raylib.MeasureText(button.Label, 24);
-                Raylib_cs.Raylib.DrawText(button.Label, x + ((width - textWidth) / 2), y + ((height - 24) / 2), 24, Color.White);
-            }
+            DrawMenu(open);
         }
 
         Raylib_cs.Raylib.EndDrawing();
+    }
+
+    private static void DrawMenu(MenuView menu)
+    {
+        Raylib_cs.Raylib.DrawRectangle(
+            0, 0, Raylib_cs.Raylib.GetScreenWidth(), Raylib_cs.Raylib.GetScreenHeight(), new Color(0, 0, 0, 150));
+        foreach (MenuLabel label in menu.Labels)
+        {
+            DrawCenteredText(label.Text, label.Bounds, Color.White);
+        }
+
+        foreach (MenuButton button in menu.Buttons)
+        {
+            int x = (int)button.Bounds.X;
+            int y = (int)button.Bounds.Y;
+            int width = (int)button.Bounds.Width;
+            int height = (int)button.Bounds.Height;
+            Color fill = !button.Enabled ? new Color(45, 45, 45, 255)
+                : button.Hovered ? new Color(110, 110, 110, 255)
+                : new Color(70, 70, 70, 255);
+            Color ink = button.Enabled ? Color.White : new Color(120, 120, 120, 255);
+            Raylib_cs.Raylib.DrawRectangle(x, y, width, height, fill);
+            Raylib_cs.Raylib.DrawRectangleLines(x, y, width, height, ink);
+            DrawCenteredText(button.Label, button.Bounds, ink);
+        }
+    }
+
+    private static void DrawCenteredText(string text, UiRect bounds, Color color)
+    {
+        const int FontSize = 24;
+        int x = (int)bounds.X + (((int)bounds.Width - Raylib_cs.Raylib.MeasureText(text, FontSize)) / 2);
+        int y = (int)bounds.Y + (((int)bounds.Height - FontSize) / 2);
+        Raylib_cs.Raylib.DrawText(text, x, y, FontSize, color);
     }
 
     private void DrawHud(HudView hud)

@@ -68,6 +68,22 @@ public sealed class RaylibWindow : IDisposable
         }
     }
 
+    /// <summary>Changes the frame rate cap and vertical sync of the open window. Call on the window's thread.</summary>
+    /// <param name="targetFps">Frame rate cap in frames per second; 0 means no cap, though <paramref name="vsync"/> may still limit the rate.</param>
+    /// <param name="vsync">Whether to request vertical sync. It is a hint that the graphics driver may override.</param>
+    public void Apply(int targetFps, bool vsync)
+    {
+        Raylib_cs.Raylib.SetTargetFPS(targetFps);
+        if (vsync)
+        {
+            Raylib_cs.Raylib.SetWindowState(ConfigFlags.VSyncHint);
+        }
+        else
+        {
+            Raylib_cs.Raylib.ClearWindowState(ConfigFlags.VSyncHint);
+        }
+    }
+
     /// <summary>Closes the window and releases the graphics context.</summary>
     public void Dispose() => Raylib_cs.Raylib.CloseWindow();
 }

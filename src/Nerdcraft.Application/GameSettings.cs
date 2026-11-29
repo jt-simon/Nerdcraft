@@ -43,7 +43,7 @@ public sealed record GameSettings
     /// <summary>Vertical extent of the world in blocks, with sea level at Y = 0. <c>MaxY</c> must be above <c>MinY</c>.</summary>
     public WorldBounds Bounds { get; init; } = WorldBounds.Default;
 
-    /// <summary>Background workers for generation and meshing. The default is capped at 4 so weak machines keep a core free. From 1 to 64.</summary>
+    /// <summary>Background workers for generation and meshing. The default is capped at 4 so weak machines keep a core free. From 1 to 64. Read once, when a game is created.</summary>
     public int WorkerCount { get; init; } = Math.Clamp(Environment.ProcessorCount - 1, 1, 4);
 
     /// <summary>
@@ -82,21 +82,24 @@ public sealed record GameSettings
     /// <summary>Degrees the view turns per pixel of mouse movement. Greater than 0 and at most 10.</summary>
     public float MouseSensitivity { get; init; } = 0.1f;
 
+    /// <summary>Whether moving the mouse up looks down instead of up.</summary>
+    public bool InvertMouseY { get; init; }
+
     /// <summary>
-    /// Whether the window waits for the display's vertical sync. Read by the host when it creates the window;
-    /// <see cref="NerdcraftGame"/> does not use it.
+    /// Whether the window waits for the display's vertical sync. Applied by the host, at startup and when
+    /// <see cref="NerdcraftGame.Settings"/> changes.
     /// </summary>
     public bool VSync { get; init; } = true;
 
     /// <summary>
-    /// Frame rate cap in frames per second; 0 means no cap, though <see cref="VSync"/> may still limit the rate. From 0 to 1000. Read by the host when it creates the window;
-    /// <see cref="NerdcraftGame"/> only checks its range.
+    /// Frame rate cap in frames per second; 0 means no cap, though <see cref="VSync"/> may still limit the rate. From 0 to 1000.
+    /// Applied by the host, at startup and when <see cref="NerdcraftGame.Settings"/> changes.
     /// </summary>
     public int MaxFps { get; init; } = 60;
 
     /// <summary>
-    /// Whether distant textures use mipmaps, which reduce shimmer but soften them. Read by the host when it creates the
-    /// renderer; <see cref="NerdcraftGame"/> does not use it.
+    /// Whether distant textures use mipmaps, which reduce shimmer but soften them. Applied by the host to its renderer, at
+    /// startup and when <see cref="NerdcraftGame.Settings"/> changes.
     /// </summary>
     public bool Mipmaps { get; init; } = true;
 

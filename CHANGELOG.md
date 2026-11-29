@@ -10,6 +10,9 @@ contain breaking changes.
 
 ### Added
 
+- A settings menu, opened with **Settings** in the pause menu, with a page for player settings and an Advanced page. Changes apply immediately (worker threads after a restart) and are saved when you leave the menu. If saving fails, the menu says so and the game carries on. A settings file the game could not fully use is copied to `settings.json.bak` before it is first replaced, and a linked settings file is updated without replacing the link.
+- An **Invert mouse Y** setting (`GameSettings.InvertMouseY`, off by default), and a **Reset page** button that returns the settings on the current menu page to their defaults.
+- `SettingsMenu`, `SettingsPage`, `SettingsMenuLayout`, `SettingsMenuAction` and `MenuLabel` (Application), `NerdcraftGame.Settings` and `SettingsSaveError`, an optional settings store for `NerdcraftGame`, `RaylibWindow.Apply` and `RaylibRenderer.Mipmaps`.
 - Settings are saved in `settings.json` (`~/.config/Nerdcraft` on Linux, `%APPDATA%\Nerdcraft` on Windows), which is created on first launch, can be edited by hand and is read at startup. It only needs the settings you change; the rest follow the current defaults. A value that cannot be used falls back to its default and is reported on standard error; a file that cannot be read or parsed is left unchanged. The seed and world height are not stored there.
 - New settings `GameSettings.MouseSensitivity`, `VSync`, `MaxFps` and `Mipmaps`. Mipmaps are on by default and can be turned off for sharper but more shimmery distant textures (`RaylibRenderer` takes an optional `mipmaps` argument).
 - `ISettingsStore`, `SettingsLoadResult` and `GameSettings.ReplaceInvalid` (Application), and the new `Nerdcraft.Persistence.Json` project (`JsonSettingsStore`).
@@ -67,6 +70,7 @@ contain breaking changes.
 ### Changed
 
 - Distant block textures should shimmer less while moving: the texture atlas now has mipmaps. Nearby blocks stay pixel-sharp.
+- `PauseMenuView` is replaced by `MenuView` (labels and buttons), and `MenuButton` gains `Enabled`. `IRenderer.EndFrame` takes a `MenuView?`; custom renderers must draw its labels and gray out disabled buttons. The pause menu has a new Settings button, so `PauseMenu.QuitIndex` moved.
 - `RaylibWindow` takes an optional `vsync` argument (default on).
 - `GameSettings` now has upper limits, and `NerdcraftGame` rejects values above them: `RenderDistance` 32, `WorkerCount` 64, `MaxUploadsPerFrame` 256, `MaxChunkInstallsPerFrame` 1024, `MaxMeshRequestsPerFrame` 256, `AutosaveSeconds` 3600, `MouseSensitivity` 10 and `MaxFps` 1000.
 - `HotbarSlotView.Swatch` (a color) is now `Icon` (a texture name), `BlockPalette.GetColor` returns a tint (white, or white with alpha for water) instead of the block's color, and `RaylibRenderer` takes the texture pack folder in its constructor.

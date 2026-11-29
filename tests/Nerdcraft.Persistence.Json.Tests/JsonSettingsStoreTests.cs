@@ -77,6 +77,7 @@ public sealed class JsonSettingsStoreTests : IDisposable
             VSync = false,
             MaxFps = 0,
             Mipmaps = false,
+            InvertMouseY = true,
             WorkerCount = 9,
             MaxUploadsPerFrame = 3,
             MaxChunkInstallsPerFrame = 11,
@@ -127,13 +128,107 @@ public sealed class JsonSettingsStoreTests : IDisposable
     [Fact]
     public async Task LoadAsync_PartialFile_KeepsDefaultsForMissingSettings()
     {
-        await WriteFileAsync("""{ "version": 2, "viewBobbing": false, "somethingNewer": [1, 2] }""");
+        await WriteFileAsync("""{ "version": 1, "viewBobbing": false }""");
         GameSettings defaults = new();
 
         SettingsLoadResult result = await new JsonSettingsStore(SettingsPath).LoadAsync(defaults, Token);
 
         Assert.Equal(defaults with { ViewBobbing = false }, result.Settings);
         Assert.Empty(result.Problems);
+    }
+
+    [Theory]
+    [InlineData("""{ "RenderDistance": 20, "viewBobbing": false }""", "RenderDistance")]
+    [InlineData("""{ "somethingNewer": [1, 2], "viewBobbing": false }""", "somethingNewer")]
+    [InlineData("""{ "version": 2, "viewBobbing": false }""", "version")]
+    public async Task LoadAsync_ContentItDoesNotKnow_ReportsItAndKeepsACopyOnSave(string content, string reported)
+    {
+        await WriteFileAsync(content);
+        JsonSettingsStore store = new(SettingsPath);
+        GameSettings defaults = new();
+
+        SettingsLoadResult result = await store.LoadAsync(defaults, Token);
+        await store.SaveAsync(result.Settings, Token);
+
+        Assert.Equal(defaults with { ViewBobbing = false }, result.Settings);
+        Assert.Contains(reported, Assert.Single(result.Problems));
+        Assert.Equal(content, await File.ReadAllTextAsync(SettingsPath + ".bak", Token));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // The folder, not the file, is the link.
+    public async Task SaveAsync_LinkTargetAppearsAfterLoad_KeepsCopyOfIt(bool linkFolder)
+    {
+        string elsewhere = Path.Combine(_directory, "drive");
+        string target = Path.Combine(elsewhere, "settings.json");
+        string linkedPath = SettingsPath;
+        Directory.CreateDirectory(_directory);
+        if (linkFolder)
+        {
+            string folder = Path.Combine(_directory, "config");
+            Directory.CreateSymbolicLink(folder, elsewhere);
+            linkedPath = Path.Combine(folder, "settings.json");
+        }
+        else
+        {
+            File.CreateSymbolicLink(linkedPath, target);
+        }
+
+        JsonSettingsStore store = new(linkedPath);
+        SettingsLoadResult loaded = await store.LoadAsync(new GameSettings(), Token);
+        const string Real = """{ "renderDistance": 20 }""";
+        Directory.CreateDirectory(elsewhere);
+        await File.WriteAllTextAsync(target, Real, Token);
+
+        await store.SaveAsync(new GameSettings { FovYDegrees = 90f }, Token);
+
+        Assert.Single(loaded.Problems);
+        Assert.Equal(Real, await File.ReadAllTextAsync(linkedPath + ".bak", Token));
+    }
+
+    [Theory]
+    [InlineData("{ \"renderDistance\": 5,")]
+    [InlineData("""{ "renderDistance": 500 }""")]
+    public async Task SaveAsync_AfterLoadingBadFile_KeepsCopyOfIt(string content)
+    {
+        await WriteFileAsync(content);
+        JsonSettingsStore store = new(SettingsPath);
+        await store.LoadAsync(new GameSettings(), Token);
+
+        await store.SaveAsync(new GameSettings { RenderDistance = 5 }, Token);
+
+        Assert.Equal(content, await File.ReadAllTextAsync(SettingsPath + ".bak", Token));
+        SettingsLoadResult saved = await store.LoadAsync(new GameSettings(), Token);
+        Assert.Equal(5, saved.Settings.RenderDistance);
+    }
+
+    [Fact]
+    public async Task SaveAsync_ThroughLink_UpdatesTargetAndKeepsLink()
+    {
+        Directory.CreateDirectory(_directory);
+        string target = Path.Combine(_directory, "target.json");
+        await File.WriteAllTextAsync(target, "{}", Token);
+        File.CreateSymbolicLink(SettingsPath, target);
+
+        await new JsonSettingsStore(SettingsPath).SaveAsync(new GameSettings { RenderDistance = 5 }, Token);
+
+        Assert.Equal(target, new FileInfo(SettingsPath).LinkTarget);
+        Assert.Contains("\"renderDistance\": 5", await File.ReadAllTextAsync(target, Token));
+    }
+
+    [Fact]
+    public async Task SaveAsync_LinkToMissingFile_ThrowsAndKeepsLink()
+    {
+        Directory.CreateDirectory(_directory);
+        string target = Path.Combine(_directory, "elsewhere", "settings.json");
+        File.CreateSymbolicLink(SettingsPath, target);
+
+        await Assert.ThrowsAsync<IOException>(
+            async () => await new JsonSettingsStore(SettingsPath).SaveAsync(new GameSettings(), Token));
+
+        Assert.Equal(target, new FileInfo(SettingsPath).LinkTarget);
+        Assert.False(Directory.Exists(Path.GetDirectoryName(target)));
     }
 
     private async Task WriteFileAsync(string content)

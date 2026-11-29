@@ -14,6 +14,7 @@ string worldDirectory = Path.Combine(
     "Nerdcraft", "worlds", "default");
 string settingsPath = Path.Combine(
     Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData, Environment.SpecialFolderOption.DoNotVerify), "Nerdcraft", "settings.json");
+JsonSettingsStore settingsStore = new(settingsPath);
 GameSettings settings;
 SqliteWorld world;
 
@@ -30,7 +31,6 @@ try
 {
     try
     {
-        ISettingsStore settingsStore = new JsonSettingsStore(settingsPath);
         SettingsLoadResult loaded = await settingsStore.LoadAsync(new GameSettings(), interrupt.Token);
         foreach (string problem in loaded.Problems)
         {
@@ -52,17 +52,27 @@ try
     }
 
     // A saved world keeps the seed and height range it was created with.
-    NerdcraftGame game = NerdcraftGame.Create(settings with { Seed = world.Seed, Bounds = world.Bounds }, world.Chunks(0));
+    NerdcraftGame game = NerdcraftGame.Create(settings with { Seed = world.Seed, Bounds = world.Bounds }, world.Chunks(0), settingsStore);
 
     int exitCode = Guard(() =>
     {
         using RaylibWindow window = new("Nerdcraft", 1280, 720, settings.MaxFps, settings.VSync);
         using RaylibRenderer renderer = new(Path.Combine(AppContext.BaseDirectory, "assets", "texturepacks", "default"), settings.Mipmaps);
+        GameSettings applied = game.Settings;
         while (!window.ShouldClose && !game.ExitRequested && !interrupt.IsCancellationRequested)
         {
             // Clamp so a hitch (window drag, debugger) doesn't fling the camera. HUD timers still get the uncapped frame time.
             game.Update(RaylibInput.Read(), Math.Min(window.FrameSeconds, 0.1f), window.FrameSeconds);
             window.Update(captureCursor: !game.IsPaused);
+
+            // The settings menu can change what the window and renderer were created with.
+            if (!ReferenceEquals(applied, game.Settings))
+            {
+                applied = game.Settings;
+                window.Apply(applied.MaxFps, applied.VSync);
+                renderer.Mipmaps = applied.Mipmaps;
+            }
+
             game.Render(renderer);
         }
     });
@@ -70,6 +80,11 @@ try
     // Whatever happened above, the game saves its edits and stops its workers first; only then is the world closed.
     exitCode |= await GuardAsync(game.DisposeAsync);
     exitCode |= await GuardAsync(world.DisposeAsync);
+    if (game.SettingsSaveError is { } saveError)
+    {
+        Console.Error.WriteLine($"Your settings could not be saved to {settingsPath}: {saveError}");
+    }
+
     return exitCode;
 }
 finally

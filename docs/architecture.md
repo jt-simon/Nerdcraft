@@ -20,14 +20,20 @@ Nerdcraft.Desktop            composition root (the only place a renderer or a st
   rules (`PlayerMovement`, `VoxelCollision`), and block targeting (`VoxelRaycast`). Pure C#, no I/O.
 - **Application**: `NerdcraftGame` (the host calls `Update` then `Render` each frame), `IRenderer` (the
   port every graphics backend implements), meshing, chunk streaming, `LocalPlayer`, `InputState`.
-- **Pause menu**: pause state, button layout (`PauseMenu`) and hit-testing live in Application; a renderer only draws the
-  `PauseMenuView` it is handed. The adapter owns window concerns: capturing the cursor and F11 maximize.
+- **Menus**: menu state, layout (`PauseMenu`, `SettingsMenu`), the values each setting steps through and hit-testing live in
+  Application. A renderer only draws the `MenuView` (labels and buttons) it is handed and knows nothing about settings. Clicks
+  are resolved against the same layout that is drawn. The adapter owns window concerns: capturing the cursor and F11 maximize.
 - **Rendering.Raylib**: implements `IRenderer`, reads raylib input into `InputState`.
 - **Settings**: `GameSettings` (Application) holds the defaults and range checks, and `ISettingsStore` is the port for saving
   them. `Nerdcraft.Persistence.Json` implements it with `settings.json` in the user's configuration folder
-  (`~/.config/Nerdcraft` on Linux, `%APPDATA%\Nerdcraft` on Windows). Only `Program.cs` loads it, once at startup, and passes
-  the window settings (`VSync`, `MaxFps`) to the host window and `Mipmaps` to the renderer; changing settings during play is not supported yet. A bad value
-  costs only that setting (`GameSettings.ReplaceInvalid`). The seed and height range are not saved here: each world keeps its own.
+  (`~/.config/Nerdcraft` on Linux, `%APPDATA%\Nerdcraft` on Windows). `Program.cs` loads it once at startup.
+  A bad value costs only that setting (`GameSettings.ReplaceInvalid`). The seed and height range are not saved here: each world
+  keeps its own.
+  The settings menu changes `NerdcraftGame.Settings` during play. The game applies its own settings at once (a render distance
+  change goes through `ChunkStreamer`'s usual unload and request paths), and the host applies `VSync`, `MaxFps` and `Mipmaps` when
+  it sees the settings change. `WorkerCount` waits for a restart. When the player leaves the menu, and on dispose, an internal
+  `SettingsSaver` saves on a background task, one save at a time. The frame loop only polls it, so it never waits, and never
+  awaits: that could move rendering off the graphics thread. A storage error is shown in the menu and retried at the next chance.
 
 Math uses `System.Numerics`. The core produces plain `MeshData` (positions, normals, texture coordinates, colors, indices) and
 its own `Color`, so no engine types leak inward.
@@ -111,7 +117,8 @@ The rules live in Domain so a future server can run exactly the code a client do
   upload across frames and publishes both materials together.
   The streamer releases superseded staged handles on the render thread and disposes staged CPU results at shutdown.
   The Desktop host disposes the renderer and window on the graphics thread before awaiting worker shutdown.
-- `async`/`await` is used for worker loops and shutdown only; the per-frame path is synchronous.
+- `async`/`await` is used for worker loops, background settings saves (see Settings above) and shutdown; the per-frame path
+  is synchronous. It may start a settings save and poll it, but never awaits one.
 
 `GameSettings.RenderDistance` is the main knob for weak hardware.
 

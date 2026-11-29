@@ -41,8 +41,9 @@ public sealed class LocalPlayer
     private readonly VoxelWorld _world;
     private readonly WorldBounds _bounds;
     private readonly PlayerAbilities _abilities;
-    private readonly bool _viewBobbing;
-    private readonly float _degreesPerPixel;
+    private bool _viewBobbing = true;
+    private float _degreesPerPixel = DefaultDegreesPerPixel;
+    private bool _invertMouseY;
 
     private PlayerState _previous;
     private PlayerState _current;
@@ -75,20 +76,12 @@ public sealed class LocalPlayer
     /// <param name="bounds">The world's vertical extent.</param>
     /// <param name="abilities">What the player may do.</param>
     public LocalPlayer(PlayerState initial, VoxelWorld world, WorldBounds bounds, PlayerAbilities abilities)
-        : this(initial, world, bounds, abilities, viewBobbing: true, DefaultDegreesPerPixel)
     {
-    }
-
-    internal LocalPlayer(
-        PlayerState initial, VoxelWorld world, WorldBounds bounds, PlayerAbilities abilities, bool viewBobbing, float degreesPerPixel)
-    {
-        _degreesPerPixel = degreesPerPixel;
         _previous = initial;
         _current = initial;
         _world = world;
         _bounds = bounds;
         _abilities = abilities;
-        _viewBobbing = viewBobbing;
         _yawDegrees = initial.YawDegrees;
         _pitchDegrees = Math.Clamp(initial.PitchDegrees, -MaxPitchDegrees, MaxPitchDegrees);
     }
@@ -120,6 +113,21 @@ public sealed class LocalPlayer
 
     internal Vector3 ViewEyePosition => EyePosition + _bobOffset;
 
+    internal void ApplySettings(bool viewBobbing, float degreesPerPixel, bool invertMouseY)
+    {
+        _degreesPerPixel = degreesPerPixel;
+        _invertMouseY = invertMouseY;
+        _viewBobbing = viewBobbing;
+        if (!viewBobbing)
+        {
+            // Settle at once; nothing updates the bob while it is off.
+            _previousBobPhase = _bobPhase = 0f;
+            _previousBobStrength = _bobStrength = 0f;
+            _previousSprintBobBlend = _sprintBobBlend = 0f;
+            _bobOffset = Vector3.Zero;
+        }
+    }
+
     private float TickFraction => Math.Clamp(_tickLeftoverSeconds / TickSeconds, 0f, 1f);
 
     /// <summary>
@@ -132,8 +140,9 @@ public sealed class LocalPlayer
     public void Update(InputState input, float deltaSeconds)
     {
         _yawDegrees = (_yawDegrees + (input.LookDelta.X * _degreesPerPixel)) % 360f;
-        _pitchDegrees = Math.Clamp(
-            _pitchDegrees - (input.LookDelta.Y * _degreesPerPixel), -MaxPitchDegrees, MaxPitchDegrees);
+        // Pointer Y grows downward, so by default moving the mouse up raises the view.
+        float pointerUp = _invertMouseY ? input.LookDelta.Y : -input.LookDelta.Y;
+        _pitchDegrees = Math.Clamp(_pitchDegrees + (pointerUp * _degreesPerPixel), -MaxPitchDegrees, MaxPitchDegrees);
 
         _secondsSinceForwardPress += deltaSeconds;
         bool forward = input.Move.Y > 0f;
