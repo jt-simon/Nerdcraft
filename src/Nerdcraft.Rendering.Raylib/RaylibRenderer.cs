@@ -20,6 +20,12 @@ public sealed unsafe class RaylibRenderer : IRenderer, IDisposable
 {
     private const int TileSize = 16;
 
+    // Full size down to one pixel per tile (log2(TileSize) + 1). Any smaller level would mix neighboring tiles.
+    private const int MipLevels = 5;
+
+    // In hundredths of a mip level, as raylib takes it. Negative keeps sharper levels longer; lower values bring shimmer back.
+    private const int MipBiasHundredths = -10;
+
     private const string TerrainVertexShader = """
         #version 330
         in vec3 vertexPosition;
@@ -80,6 +86,7 @@ public sealed unsafe class RaylibRenderer : IRenderer, IDisposable
     /// it reads <c>textures/&lt;name&gt;.png</c> from <paramref name="texturePackDirectory"/>, scales it to 16 by 16 pixels if it has another
     /// size, and places it in the tile the atlas assigns. A file that is missing or cannot be read leaves its tile magenta; so do unknown
     /// names. Each such file is reported on standard error, and one message says so if the pack has no <c>textures</c> folder.
+    /// The atlas has mipmaps averaged within each tile, down to one pixel per tile, so distant blocks do not pick up neighboring tiles.
     /// Uses the default material shader if the terrain fog shader is unavailable. Must be called on the thread that owns the window,
     /// after the window is created.
     /// </summary>
@@ -126,11 +133,15 @@ public sealed unsafe class RaylibRenderer : IRenderer, IDisposable
             Raylib_cs.Raylib.UnloadImage(tile);
         }
 
+        AddTileSafeMipmaps(ref atlas);
         _atlasTexture = Raylib_cs.Raylib.LoadTextureFromImage(atlas);
         Raylib_cs.Raylib.UnloadImage(atlas);
 
-        // Pixel-sharp, and no mipmaps, which would blend neighboring tiles of the strip.
-        Raylib_cs.Raylib.SetTextureFilter(_atlasTexture, TextureFilter.Point);
+        // Pixel-sharp up close; blends between mip levels at a distance to reduce shimmer. Raylib limits sampling to the
+        // uploaded levels. Set both filters because loading a mipmapped texture selects linear ones.
+        Rlgl.TextureParameters(_atlasTexture.Id, Rlgl.TEXTURE_MAG_FILTER, Rlgl.TEXTURE_FILTER_NEAREST);
+        Rlgl.TextureParameters(_atlasTexture.Id, Rlgl.TEXTURE_MIN_FILTER, Rlgl.TEXTURE_FILTER_NEAREST_MIP_LINEAR);
+        Rlgl.TextureParameters(_atlasTexture.Id, Rlgl.TEXTURE_MIPMAP_BIAS_RATIO, MipBiasHundredths);
         Raylib_cs.Raylib.SetMaterialTexture(ref _material, MaterialMapIndex.Albedo, _atlasTexture);
 
         Shader shader = Raylib_cs.Raylib.LoadShaderFromMemory(TerrainVertexShader, TerrainFragmentShader);
@@ -393,6 +404,49 @@ public sealed unsafe class RaylibRenderer : IRenderer, IDisposable
 
         _meshes.Clear();
         Raylib_cs.Raylib.UnloadMaterial(_material);
+    }
+
+    // Replaces the RGBA8 strip's pixels with MipLevels levels stored back to back, each a 2x2 box average of the one before.
+    // Tiles start on multiples of TileSize, so no box crosses a tile edge. Raylib's ImageMipmaps resizes with a wider
+    // filter that can. UnloadImage frees the buffer, so it comes from raylib's allocator.
+    private static void AddTileSafeMipmaps(ref Image atlas)
+    {
+        int totalBytes = 0;
+        for (int level = 0; level < MipLevels; level++)
+        {
+            totalBytes += (atlas.Width >> level) * (atlas.Height >> level) * 4;
+        }
+
+        byte* data = (byte*)Raylib_cs.Raylib.MemAlloc((uint)totalBytes);
+        int baseBytes = atlas.Width * atlas.Height * 4;
+        new ReadOnlySpan<byte>(atlas.Data, baseBytes).CopyTo(new Span<byte>(data, baseBytes));
+
+        byte* source = data;
+        for (int level = 1; level < MipLevels; level++)
+        {
+            int sourceStride = (atlas.Width >> (level - 1)) * 4;
+            int width = atlas.Width >> level;
+            int height = atlas.Height >> level;
+            byte* destination = source + (sourceStride * (atlas.Height >> (level - 1)));
+            for (int y = 0; y < height; y++)
+            {
+                for (int x = 0; x < width; x++)
+                {
+                    byte* box = source + (2 * y * sourceStride) + (2 * x * 4);
+                    for (int channel = 0; channel < 4; channel++)
+                    {
+                        int sum = box[channel] + box[channel + 4] + box[channel + sourceStride] + box[channel + sourceStride + 4];
+                        destination[(((y * width) + x) * 4) + channel] = (byte)((sum + 2) / 4);
+                    }
+                }
+            }
+
+            source = destination;
+        }
+
+        Raylib_cs.Raylib.MemFree(atlas.Data);
+        atlas.Data = data;
+        atlas.Mipmaps = MipLevels;
     }
 
     // Raylib frees mesh memory with its own allocator, so buffers must come from it.
