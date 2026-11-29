@@ -157,6 +157,7 @@ public class NerdcraftGameTests
         Assert.NotNull(overlay);
         Vector3 eye = overlay.Value.CameraPosition;
         Assert.True(Vector3.Distance(new Vector3(8.5f, 101.62f, 8.5f), eye) < 1e-3f);
+        Assert.Null(overlay.Value.TargetBlock);
     }
 
     [Fact]
@@ -254,6 +255,30 @@ public class NerdcraftGameTests
         Aabb outline = renderer.Outlines[^1];
         Assert.Equal(7f, outline.Min.Y, 0.01f);
         Assert.Equal(8f, outline.Max.Y, 0.01f);
+    }
+
+    [Fact]
+    public void Render_DebugOverlayWhileLookingAtGround_NamesTargetedBlock()
+    {
+        (NerdcraftGame game, FakeRenderer renderer) = CreateTargetingGame();
+        game.Update(ToggleDebug, 0f);
+
+        RenderFrames(game, renderer, LookDown);
+
+        Assert.Equal("Stone", Assert.IsType<DebugOverlay>(renderer.DebugOverlays[^1]).TargetBlock);
+    }
+
+    [Fact]
+    public void Render_DebugOverlayWhilePaused_OmitsTargetBlock()
+    {
+        (NerdcraftGame game, FakeRenderer renderer) = CreateTargetingGame();
+        game.Update(ToggleDebug, 0f);
+        RenderFrames(game, renderer, LookDown);
+
+        game.Update(TogglePause, 0f);
+        game.Render(renderer);
+
+        Assert.Null(Assert.IsType<DebugOverlay>(renderer.DebugOverlays[^1]).TargetBlock);
     }
 
     [Fact]

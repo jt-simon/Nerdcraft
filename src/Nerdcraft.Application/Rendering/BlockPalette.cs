@@ -118,7 +118,7 @@ public static class BlockPalette
 
     /// <summary>
     /// The display name for <paramref name="block"/>, or <see langword="null"/> for air and unknown types.
-    /// Used for hotbar hover text.
+    /// Used for hotbar hover text and the debug overlay.
     /// </summary>
     public static string? GetDisplayName(BlockId block)
     {

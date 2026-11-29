@@ -10,6 +10,7 @@ contain breaking changes.
 
 ### Added
 
+- The F3 debug overlay names the block under the crosshair, using the same targeting as the block outline (`DebugOverlay.TargetBlock`).
 - Subtle camera bob and sway during grounded movement, with a softer, staggered dip and sway while sprinting and gentler motion while sneaking. Hosts can disable it with `GameSettings.ViewBobbing`.
 - Distance fog fades terrain and water into the sky. Lower render distances bring the fade closer.
 - Textured blocks. Every block face is drawn with a 16 by 16 texture from the new default texture pack in `assets/texturepacks/default` (grass has its own top, side and bottom), and the hotbar shows the block's texture instead of a flat color. A texture pack is a folder of `textures/<name>.png`; a missing or unreadable file shows as magenta and is reported on standard error. Lighting and ambient occlusion are unchanged.
