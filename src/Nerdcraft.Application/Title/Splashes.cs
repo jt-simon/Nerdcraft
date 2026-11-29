@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+namespace Nerdcraft.Application.Title;
+
+/// <summary>The quotes the title screen picks from.</summary>
+public static class Splashes
+{
+    /// <summary>The most characters a quote may have, so it stays on screen beside the title in a 1280 pixel wide window.</summary>
+    public const int MaxLength = 28;
+
+    /// <summary>Every quote.</summary>
+    public static readonly IReadOnlyList<string> All =
+    [
+        // Linux
+        "Powered by penguins!",
+        "I use Arch, btw",
+        "sudo make world",
+        "There's no place like /home",
+        "penguins love cubes!",
+        "Keep calm and grep on!",
+        "Works on Wayland!",
+        "Everything is a file!",
+        "Definitely not Windows!",
+        "May the source be with you!",
+        "In Tux we trust!",
+        "Runs without Wine!",
+        "Born to bash!",
+        "Kernel of truth!",
+        "Less bloat, more blocks!",
+        "Freedom at 60 FPS!",
+        "Segfault? Never heard of it.",
+
+        // Open source
+        "Fork me!",
+        "Source included!",
+        "Free as in freedom!",
+        "Built in the open!",
+        "Made by humans, mostly!",
+        "Pull requests welcome!",
+        "It's a feature, not a bug!",
+        "Licensed to build!",
+        "Open source, open worlds!",
+        "Powered by contributors!",
+        "Blame the commit!",
+        "No proprietary cubes!",
+        "Git happens!",
+        "Commit early, dig often!",
+        "One commit at a time!",
+        "Freedom comes in cubes!",
+        "Our bugs are open source!",
+        "Read the source, Luke!",
+        "No paywalled pixels!",
+
+        // C# and .NET
+        "Keeping it sharp!",
+        "Written in C#!",
+        "Powered by .NET!",
+        "Not quite Java!",
+        "Now with fewer allocations!",
+        "Garbage collected blocks!",
+        "Awaiting adventure!",
+        "Async all the way down!",
+        "Null is not a block!",
+        "LINQ to the past!",
+        "Stack overflow, underground!",
+        "Voxel<T>!",
+        "404: Null not found!",
+        "Trust the compiler!",
+        "Release mode recommended!",
+        "It compiled, ship it!",
+        "Unexpected token: dirt",
+        "No exceptions... hopefully!",
+        "Just-in-time terrain!",
+        "Return to the void!",
+        "Less GC, more FPS!",
+        "A class of its own!",
+        "Sharp code, sharp corners!",
+
+        // Voxels
+        "Stay cubical!",
+        "Think inside the box!",
+        "Never round the corners!",
+        "Cubes within cubes!",
+        "One block at a time!",
+        "Infinite worlds, finite RAM!",
+        "It's hip to be square!",
+        "Every voxel counts!",
+        "Procedurally awesome!",
+        "Chunk happens!",
+        "Respect the render distance!",
+        "Silky smooth squares!",
+        "The world is your sandbox!",
+        "No curves attached!",
+        "Suspiciously rectangular!",
+        "Unreasonably cubic!",
+        "Generating geology!",
+        "Keep your chunks loaded!",
+        "Noise makes nice terrain!",
+        "Naturally unnatural terrain!",
+        "Dig beyond the pixels!",
+        "The void stares back!",
+        "Reality, but discretized!",
+        "Low poly, high hopes!",
+        "All roads lead to blocks!",
+        "Touch voxel grass!",
+
+        // Crossover
+        "sudo mine --recursive",
+        "Free as in free blocks!",
+        "From source to surface!",
+        "In chunks we trust!",
+        "Open worlds, open source!",
+        "Compiled from the ground up!",
+        "Building beyond binaries!",
+        "A whole new namespace!",
+        "Where penguins punch trees!",
+        "Stack traces and pickaxes!",
+        "No root privileges required!",
+        "Born to build, free to fork!",
+        "Voxel engineers wanted!",
+        "Hello, voxel world!",
+        "Undefined block behavior!",
+        "Zero proprietary polygons!",
+    ];
+}

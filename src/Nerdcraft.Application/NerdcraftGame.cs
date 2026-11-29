@@ -183,7 +183,7 @@ public sealed class NerdcraftGame : IAsyncDisposable
         }
     }
 
-    private static (float FarPlane, DistanceFog Fog) ViewDistance(int renderDistance)
+    internal static (float FarPlane, DistanceFog Fog) ViewDistance(int renderDistance)
     {
         // Chunk columns are centered on the camera's chunk, so leave room for movement within it.
         // At small radii keep enough clear space to interact with nearby blocks.

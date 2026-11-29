@@ -180,6 +180,24 @@ public sealed class ChunkStreamer(VoxelWorld world, IChunkWorkQueue queue, GameS
         ReleaseCalls.Record(releases);
     }
 
+    // Frees every mesh and unloads every chunk at once, without saving, for a caller that is done with the streamer while the
+    // renderer lives on. Render thread only; the streamer must not be used afterwards, apart from DiscardStagedMesh.
+    internal void ReleaseAll(IRenderer renderer)
+    {
+        DiscardStagedMesh();
+        foreach ((ChunkPosition position, Entry entry) in _entries)
+        {
+            ReleaseLater(entry);
+            world.UnloadChunk(position);
+        }
+
+        _entries.Clear();
+        while (_pendingRelease.TryDequeue(out MeshHandle handle))
+        {
+            renderer.ReleaseMesh(handle);
+        }
+    }
+
     // The renderer owns native handles through its own disposal. The streamer owns this in-flight CPU result.
     internal void DiscardStagedMesh()
     {

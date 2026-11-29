@@ -26,6 +26,12 @@ Nerdcraft.Desktop            composition root (the only place a renderer or a st
 - **World selection**: at launch the host runs `WorldSelect` (`Update`, then `Render`, like the game) until the player chooses
   a world, then opens it and creates the `NerdcraftGame`. `WorldSelectMenu` lays out its pages; text fields are menu buttons, fed
   by `InputState.TypedText` and `Backspace`. It manages worlds through `IWorldCatalog`.
+- **Title screen**: `TitleScreen` lays out the name, the pulsing quote (`Splashes`) and the version, which the host reads from
+  its assembly. `MenuLabel` carries size, color, rotation and shadow, and `MenuView` a dim amount and panels, so the renderer
+  still only draws what it is handed. `TitleScene` is the landscape behind it: it reuses `ChunkPipeline` and `ChunkStreamer`
+  around a fixed point, with no store, while the camera circles. When a world starts, the host calls `TitleScene.Close` on the
+  render thread, which frees its meshes, unloads its chunks and starts stopping its workers without waiting; `DisposeAsync` waits for them after
+  the window is gone.
 - **Rendering.Raylib**: implements `IRenderer`, reads raylib input into `InputState`.
 - **Settings**: `GameSettings` (Application) holds the defaults and range checks, and `ISettingsStore` is the port for saving
   them. `Nerdcraft.Persistence.Json` implements it with `settings.json` in the user's configuration folder

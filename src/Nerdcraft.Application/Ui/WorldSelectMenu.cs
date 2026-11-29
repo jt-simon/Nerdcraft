@@ -138,6 +138,7 @@ public static class WorldSelectMenu
     private const float Gap = 8f;
     private const float SectionGap = 24f;
     private const float NoteHeight = 30f;
+    private const float PanelPadding = 12f;
 
     /// <summary>
     /// A size as the list shows it: whole bytes below 1 KB, otherwise one decimal in the largest of KB, MB and GB that keeps the
@@ -165,7 +166,10 @@ public static class WorldSelectMenu
         return string.Create(CultureInfo.InvariantCulture, $"{size:F1} {units[unit]}");
     }
 
-    /// <summary>Lays a page out centered in the window, with the model's note below it.</summary>
+    /// <summary>
+    /// Lays a page out centered in the space below the title (see <see cref="TitleScreen.HeaderHeight"/>), with the model's note
+    /// below it and a panel behind it all. The scene behind is not dimmed.
+    /// </summary>
     /// <param name="model">What to show.</param>
     /// <param name="screenSize">Window size in pixels. Hosts must supply it; a zero size puts the screen off-screen.</param>
     /// <param name="pointer">Pointer position in pixels; decides which button is hovered.</param>
@@ -182,7 +186,8 @@ public static class WorldSelectMenu
 
         // Whole pixels, so what is drawn and what is clicked are the same rectangle.
         float left = MathF.Floor((screenSize.X - width) / 2f);
-        float y = MathF.Floor((screenSize.Y - totalHeight) / 2f);
+        float y = MathF.Max(TitleScreen.HeaderHeight + PanelPadding, MathF.Floor((screenSize.Y + TitleScreen.HeaderHeight - totalHeight) / 2f));
+        float top = y;
 
         string title = model.Page switch
         {
@@ -219,13 +224,21 @@ public static class WorldSelectMenu
                 break;
         }
 
+        float panelWidth = width;
         if (model.Note is { } note)
         {
             // As wide as the list on every page: error messages are long.
+            panelWidth = ListWidth;
             AddLabel(note, new UiRect(MathF.Floor((screenSize.X - ListWidth) / 2f), y, ListWidth, NoteHeight));
+            y += NoteHeight;
         }
 
-        return new WorldSelectLayout(new MenuView(labels, buttons), actions);
+        UiRect panel = new(
+            MathF.Floor((screenSize.X - panelWidth) / 2f) - PanelPadding,
+            top - PanelPadding,
+            panelWidth + (2 * PanelPadding),
+            y - top + (2 * PanelPadding));
+        return new WorldSelectLayout(new MenuView(labels, buttons, DimAlpha: 0, Panels: [panel]), actions);
 
         void LayoutList()
         {

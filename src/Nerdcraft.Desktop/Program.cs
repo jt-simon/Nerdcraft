@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+using System.Reflection;
+
 using Nerdcraft.Application;
 using Nerdcraft.Application.Ports;
+using Nerdcraft.Application.Title;
 using Nerdcraft.Application.Worlds;
 using Nerdcraft.Persistence.Json;
 using Nerdcraft.Persistence.Sqlite;
@@ -53,7 +56,11 @@ try
     }
 
     SqliteWorldCatalog catalog = new(worldsDirectory, settings.Bounds, reportUnreadable: Console.Error.WriteLine);
-    WorldSelect select = new(catalog, new Random());
+
+    // The build appends "+<commit>" to the version; players only need the number.
+    string version = "v" + typeof(Program).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0];
+    TitleScene scene = TitleScene.Create(settings);
+    WorldSelect select = new(catalog, new Random(), version, scene);
     Task<SqliteWorld>? opening = null;
     SqliteWorld? world = null;
     NerdcraftGame? game = null;
@@ -67,7 +74,7 @@ try
         // The world selection screen, until a world is open.
         while (game is null && !window.ShouldClose && !select.ExitRequested && !interrupt.IsCancellationRequested)
         {
-            select.Update(RaylibInput.Read());
+            select.Update(RaylibInput.Read(), Math.Min(window.FrameSeconds, 0.1f));
             window.Update(captureCursor: false);
             if (opening is null && select.Chosen is { } choice)
             {
@@ -110,6 +117,7 @@ try
             return;
         }
 
+        scene.Close(renderer); // Frees the title landscape's meshes; its workers wind down in the background.
         GameSettings applied = game.Settings;
         while (!window.ShouldClose && !game.ExitRequested && !interrupt.IsCancellationRequested)
         {
@@ -162,6 +170,7 @@ try
     }
 
     exitCode |= await GuardAsync(select.DisposeAsync); // Lets a rename or deletion finish.
+    exitCode |= await GuardAsync(scene.DisposeAsync);
     if (game?.SettingsSaveError is { } saveError)
     {
         Console.Error.WriteLine($"Your settings could not be saved to {settingsPath}: {saveError}");

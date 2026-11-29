@@ -26,6 +26,9 @@ public sealed unsafe class RaylibRenderer : IRenderer, IDisposable
     // In hundredths of a mip level, as raylib takes it. Negative keeps sharper levels longer; lower values bring shimmer back.
     private const int MipBiasHundredths = -10;
 
+    // Pixels kept clear between a button's text and its left and right edges.
+    private const float ButtonTextMargin = 6f;
+
     private const string TerrainVertexShader = """
         #version 330
         in vec3 vertexPosition;
@@ -297,8 +300,9 @@ public sealed unsafe class RaylibRenderer : IRenderer, IDisposable
     /// Draws two short bars centered on the screen when the HUD's crosshair is set, then the hotbar: each slot a dark box with
     /// a white border (thicker when selected), an inset picture of the block's texture and its count when above one. Draws the FPS counter,
     /// camera position, chunks drawn / meshed, vertices drawn (in millions) and the targeted block's name, if any, when
-    /// <paramref name="debug"/> is set. When <paramref name="menu"/> is set, dims the frame and draws each label and each
-    /// button with its text centered.
+    /// <paramref name="debug"/> is set. When <paramref name="menu"/> is set, darkens the frame by its dim amount, then draws its
+    /// panels, each label and each button with its text centered, all in raylib's built-in pixel font. Button text and
+    /// ordinary labels too wide for their bounds are drawn smaller, down to 10 pixels.
     /// </remarks>
     public void EndFrame(HudView? hud, DebugOverlay? debug, MenuView? menu)
     {
@@ -335,10 +339,16 @@ public sealed unsafe class RaylibRenderer : IRenderer, IDisposable
     private static void DrawMenu(MenuView menu)
     {
         Raylib_cs.Raylib.DrawRectangle(
-            0, 0, Raylib_cs.Raylib.GetScreenWidth(), Raylib_cs.Raylib.GetScreenHeight(), new Color(0, 0, 0, 150));
+            0, 0, Raylib_cs.Raylib.GetScreenWidth(), Raylib_cs.Raylib.GetScreenHeight(), new Color((byte)0, (byte)0, (byte)0, menu.DimAlpha));
+        foreach (UiRect panel in menu.Panels ?? [])
+        {
+            Raylib_cs.Raylib.DrawRectangle(
+                (int)panel.X, (int)panel.Y, (int)panel.Width, (int)panel.Height, new Color(0, 0, 0, 105));
+        }
+
         foreach (MenuLabel label in menu.Labels)
         {
-            DrawCenteredText(label.Text, label.Bounds, Color.White);
+            DrawLabel(label);
         }
 
         foreach (MenuButton button in menu.Buttons)
@@ -353,16 +363,54 @@ public sealed unsafe class RaylibRenderer : IRenderer, IDisposable
             Color ink = button.Enabled ? Color.White : new Color(120, 120, 120, 255);
             Raylib_cs.Raylib.DrawRectangle(x, y, width, height, fill);
             Raylib_cs.Raylib.DrawRectangleLines(x, y, width, height, ink);
-            DrawCenteredText(button.Label, button.Bounds, ink);
+            // A text field's contents can be wider than the button, so they are shrunk to fit inside its border.
+            DrawCenteredText(button.Label, button.Bounds, ink, FitFontSize(button.Label, button.Bounds.Width - (2 * ButtonTextMargin)));
         }
     }
 
-    private static void DrawCenteredText(string text, UiRect bounds, Color color)
+    // Places text by its center, so it can turn about it and change size smoothly.
+    private static void DrawLabel(MenuLabel label)
     {
-        const int FontSize = 24;
-        int x = (int)bounds.X + (((int)bounds.Width - Raylib_cs.Raylib.MeasureText(text, FontSize)) / 2);
-        int y = (int)bounds.Y + (((int)bounds.Height - FontSize) / 2);
-        Raylib_cs.Raylib.DrawText(text, x, y, FontSize, color);
+        Color ink = label.Color is { } color ? new Color(color.R, color.G, color.B, color.A) : Color.White;
+        if (label.FontSize == MenuLabel.DefaultFontSize && label.RotationDegrees == 0f && !label.Shadow)
+        {
+            // Whole pixels, which keeps small text sharp. Text too wide for its bounds, such as a long world name, is shrunk.
+            DrawCenteredText(label.Text, label.Bounds, ink, FitFontSize(label.Text, label.Bounds.Width));
+            return;
+        }
+
+        Font font = Raylib_cs.Raylib.GetFontDefault();
+        float spacing = label.FontSize / 10f; // As DrawText spaces the built-in font.
+        Vector2 half = Raylib_cs.Raylib.MeasureTextEx(font, label.Text, label.FontSize, spacing) / 2f;
+        Vector2 center = new(label.Bounds.X + (label.Bounds.Width / 2f), label.Bounds.Y + (label.Bounds.Height / 2f));
+        if (label.Shadow)
+        {
+            Vector2 offset = new(MathF.Max(1f, MathF.Round(label.FontSize / 14f)));
+            Color shade = new((byte)20, (byte)20, (byte)30, (byte)(ink.A * 3 / 4));
+            Raylib_cs.Raylib.DrawTextPro(
+                font, label.Text, center + offset, half, label.RotationDegrees, label.FontSize, spacing, shade);
+        }
+
+        Raylib_cs.Raylib.DrawTextPro(font, label.Text, center, half, label.RotationDegrees, label.FontSize, spacing, ink);
+    }
+
+    // The largest size up to the ordinary one at which the text fits the width, down to raylib's smallest, 10 pixels.
+    private static int FitFontSize(string text, float width)
+    {
+        int size = (int)MenuLabel.DefaultFontSize;
+        while (size > 10 && Raylib_cs.Raylib.MeasureText(text, size) > width)
+        {
+            size--;
+        }
+
+        return size;
+    }
+
+    private static void DrawCenteredText(string text, UiRect bounds, Color color, int fontSize = (int)MenuLabel.DefaultFontSize)
+    {
+        int x = (int)bounds.X + (((int)bounds.Width - Raylib_cs.Raylib.MeasureText(text, fontSize)) / 2);
+        int y = (int)bounds.Y + (((int)bounds.Height - fontSize) / 2);
+        Raylib_cs.Raylib.DrawText(text, x, y, fontSize, color);
     }
 
     private void DrawHud(HudView hud)

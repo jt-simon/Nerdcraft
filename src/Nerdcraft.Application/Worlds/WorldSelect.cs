@@ -6,6 +6,7 @@ using System.Numerics;
 using Nerdcraft.Application.Input;
 using Nerdcraft.Application.Ports;
 using Nerdcraft.Application.Rendering;
+using Nerdcraft.Application.Title;
 using Nerdcraft.Application.Ui;
 
 namespace Nerdcraft.Application.Worlds;
@@ -16,7 +17,7 @@ namespace Nerdcraft.Application.Worlds;
 public sealed record WorldChoice(string Id, int Seed);
 
 /// <summary>
-/// The world selection screen: the player picks, creates, renames or deletes a world. The host calls <see cref="Update"/> and then
+/// The title and world selection screen: the player picks, creates, renames or deletes a world. The host calls <see cref="Update"/> and then
 /// <see cref="Render"/> each frame, on the thread that draws, until <see cref="Chosen"/> or <see cref="ExitRequested"/> is set.
 /// Catalog work is only started and polled, so neither call waits for it.
 /// </summary>
@@ -24,12 +25,16 @@ public sealed class WorldSelect : IAsyncDisposable
 {
     private const int MaxSeedLength = 32;
 
-    // No world is drawn behind this screen, so any camera will do, with the fog too far off to matter.
+    // Without a scene nothing is drawn behind the screen, so any camera will do, with the fog too far off to matter.
     private static readonly CameraView Camera = new(Vector3.Zero, -Vector3.UnitZ, Vector3.UnitY, 70f, 0.1f, 100f);
     private static readonly DistanceFog NoFog = new(1000f, 2000f);
 
     private readonly IWorldCatalog _catalog;
     private readonly Random _random;
+    private readonly string _version;
+    private readonly TitleScene? _scene;
+    private readonly string _quote;
+    private float _seconds;
     private WorldSelectModel _model = new(WorldSelectPage.List, []);
     private Vector2 _screenSize;
     private Vector2 _pointer;
@@ -39,11 +44,16 @@ public sealed class WorldSelect : IAsyncDisposable
 
     /// <summary>Starts on the list page and begins listing the worlds.</summary>
     /// <param name="catalog">The saved worlds.</param>
-    /// <param name="random">The source of random seeds.</param>
-    public WorldSelect(IWorldCatalog catalog, Random random)
+    /// <param name="random">The source of random seeds, and of the title quote, which stays the same while the screen lives.</param>
+    /// <param name="version">The version text shown in a corner.</param>
+    /// <param name="scene">The landscape behind the screen, or <see langword="null"/> for a plain sky. The caller owns it.</param>
+    public WorldSelect(IWorldCatalog catalog, Random random, string version, TitleScene? scene = null)
     {
         _catalog = catalog;
         _random = random;
+        _version = version;
+        _scene = scene;
+        _quote = Splashes.All[random.Next(Splashes.All.Count)];
         Start("Loading worlds...", () => ChangeAndListAsync(null));
     }
 
@@ -57,20 +67,30 @@ public sealed class WorldSelect : IAsyncDisposable
     public bool ExitRequested { get; private set; }
 
     /// <summary>What <see cref="Render"/> draws, laid out for the window size and pointer of the last <see cref="Update"/>.</summary>
-    public MenuView View => WorldSelectMenu.Layout(_model, _screenSize, _pointer).View;
+    public MenuView View
+    {
+        get
+        {
+            MenuView page = WorldSelectMenu.Layout(_model, _screenSize, _pointer).View;
+            return page with { Labels = [.. TitleScreen.Layout(_screenSize, _quote, _seconds, _version), .. page.Labels] };
+        }
+    }
 
-    /// <summary>Takes in finished catalog work, then this frame's input.</summary>
+    /// <summary>Advances the quote's pulse and the scene, takes in finished catalog work, then this frame's input.</summary>
     /// <param name="input">
     /// This frame's input. A <see cref="InputState.Click"/> acts on the button under <see cref="InputState.Pointer"/>,
     /// <see cref="InputState.TypedText"/> and <see cref="InputState.Backspace"/> edit the focused text field, and
     /// <see cref="InputState.TogglePause"/> goes back to the list. Nothing else is used besides <see cref="InputState.ScreenSize"/>.
     /// Input is ignored while the screen is busy.
     /// </param>
+    /// <param name="deltaSeconds">Time since the previous frame, in seconds.</param>
     /// <remarks>
     /// A catalog call that failed with an error other than the storage errors <see cref="IWorldCatalog"/> lists is rethrown here.
     /// </remarks>
-    public void Update(InputState input)
+    public void Update(InputState input, float deltaSeconds)
     {
+        _seconds += deltaSeconds;
+        _scene?.Update(deltaSeconds);
         _screenSize = input.ScreenSize;
         _pointer = input.Pointer;
         if (_running is { IsCompleted: true } finished)
@@ -101,11 +121,19 @@ public sealed class WorldSelect : IAsyncDisposable
         }
     }
 
-    /// <summary>Draws the screen over a plain sky.</summary>
-    /// <param name="renderer">The renderer; call on its thread.</param>
+    /// <summary>Draws one frame: the scene, or a plain sky without one, and the screen over it.</summary>
+    /// <param name="renderer">The renderer; call on its thread. A scene must not have been closed.</param>
     public void Render(IRenderer renderer)
     {
-        renderer.BeginFrame(Camera, NerdcraftGame.SkyColor, NoFog);
+        if (_scene is null)
+        {
+            renderer.BeginFrame(Camera, NerdcraftGame.SkyColor, NoFog);
+        }
+        else
+        {
+            _scene.Draw(renderer);
+        }
+
         renderer.EndFrame(null, null, View);
     }
 

@@ -4,6 +4,7 @@ using System.Numerics;
 
 using Nerdcraft.Application.Input;
 using Nerdcraft.Application.Tests.Support;
+using Nerdcraft.Application.Title;
 using Nerdcraft.Application.Ui;
 using Nerdcraft.Application.Worlds;
 
@@ -21,13 +22,13 @@ public class WorldSelectTests
         WorldSelect select = Open();
         Click(select, "Create new world");
         Type(select, "Homf");
-        select.Update(Idle with { Backspace = true });
+        select.Update(Idle with { Backspace = true }, 0f);
         Type(select, "e");
         Click(select, "Seed: ");
         Type(select, "42");
 
         Click(select, "Create");
-        select.Update(Idle);
+        select.Update(Idle, 0f);
 
         Assert.Equal("Home", Assert.Single(_catalog.Worlds).Name);
         Assert.Equal(new WorldChoice("world-1", 42), select.Chosen);
@@ -52,7 +53,7 @@ public class WorldSelectTests
         _catalog.Failure = new IOException("The disk is full.");
 
         Click(select, "Create");
-        select.Update(Idle);
+        select.Update(Idle, 0f);
 
         Assert.Null(select.Chosen);
         Assert.Contains(select.View.Labels, label => label.Text == "The disk is full.");
@@ -78,7 +79,7 @@ public class WorldSelectTests
         Click(select, "Delete");
 
         Click(select, "Cancel");
-        select.Update(Idle);
+        select.Update(Idle, 0f);
 
         Assert.Single(_catalog.Worlds);
     }
@@ -92,7 +93,7 @@ public class WorldSelectTests
         Assert.Single(_catalog.Worlds);
 
         Click(select, "Delete");
-        select.Update(Idle);
+        select.Update(Idle, 0f);
 
         Assert.Empty(_catalog.Worlds);
         Assert.DoesNotContain(select.View.Labels, label => label.Text == "Home");
@@ -107,7 +108,7 @@ public class WorldSelectTests
         _catalog.Failure = new IOException("The world is open.");
 
         Click(select, "Delete");
-        select.Update(Idle);
+        select.Update(Idle, 0f);
 
         Assert.Contains(select.View.Labels, label => label.Text == "The world is open.");
         Assert.Contains(select.View.Labels, label => label.Text == "Home");
@@ -122,7 +123,7 @@ public class WorldSelectTests
         Type(select, " 2");
 
         Click(select, "Save");
-        select.Update(Idle);
+        select.Update(Idle, 0f);
 
         Assert.Contains(select.View.Labels, label => label.Text == "Home 2");
     }
@@ -133,7 +134,7 @@ public class WorldSelectTests
         WorldSelect select = Open();
         Click(select, "Create new world");
 
-        select.Update(Idle with { TogglePause = true });
+        select.Update(Idle with { TogglePause = true }, 0f);
 
         Assert.Contains(select.View.Labels, label => label.Text == "Select world");
     }
@@ -146,7 +147,7 @@ public class WorldSelectTests
         Click(select, "Play");
 
         select.Fail("The world is damaged.");
-        select.Update(Idle);
+        select.Update(Idle, 0f);
 
         Assert.Null(select.Chosen);
         Assert.Contains(select.View.Labels, label => label.Text == "The world is damaged.");
@@ -189,19 +190,46 @@ public class WorldSelectTests
         _catalog.ListFailure = null;
 
         Click(select, "Retry");
-        select.Update(Idle);
+        select.Update(Idle, 0f);
 
         Assert.Contains(select.View.Labels, label => label.Text == "Home");
         Assert.DoesNotContain(select.View.Buttons, button => button.Label == "Retry");
     }
+
+    [Fact]
+    public void Update_TimePasses_PulsesTheSameQuote()
+    {
+        WorldSelect select = Open();
+        MenuLabel before = Quote(select);
+
+        select.Update(Idle, 0.15f); // About a quarter of a pulse.
+
+        MenuLabel after = Quote(select);
+        Assert.Equal(before.Text, after.Text);
+        Assert.NotEqual(before.FontSize, after.FontSize);
+    }
+
+    [Fact]
+    public void View_OnEveryPage_ShowsTheVersion()
+    {
+        WorldSelect select = Open();
+        Assert.Contains(select.View.Labels, label => label.Text == "v1.2.3");
+
+        Click(select, "Create new world");
+
+        Assert.Contains(select.View.Labels, label => label.Text == "v1.2.3");
+    }
+
+    private static MenuLabel Quote(WorldSelect select)
+        => select.View.Labels.Single(label => Splashes.All.Contains(label.Text));
 
     private static InputState Idle => new(Vector2.Zero, Vector2.Zero, false, false, ScreenSize: Screen);
 
     // The catalog finishes at once, so one update takes in the first listing.
     private WorldSelect Open()
     {
-        WorldSelect select = new(_catalog, new Random(1));
-        select.Update(Idle);
+        WorldSelect select = new(_catalog, new Random(1), "v1.2.3");
+        select.Update(Idle, 0f);
         return select;
     }
 
@@ -211,8 +239,8 @@ public class WorldSelectTests
     private static void Click(WorldSelect select, string label)
     {
         UiRect bounds = Button(select, label).Bounds;
-        select.Update(Idle with { Click = true, Pointer = new Vector2(bounds.X + 1f, bounds.Y + 1f) });
+        select.Update(Idle with { Click = true, Pointer = new Vector2(bounds.X + 1f, bounds.Y + 1f) }, 0f);
     }
 
-    private static void Type(WorldSelect select, string text) => select.Update(Idle with { TypedText = text });
+    private static void Type(WorldSelect select, string text) => select.Update(Idle with { TypedText = text }, 0f);
 }
