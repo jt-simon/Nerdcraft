@@ -10,7 +10,7 @@ Dependencies point inward; project references enforce it.
 ```
 Nerdcraft.Desktop            composition root (the only place a renderer or a store meets the game)
   -> Nerdcraft.Rendering.Raylib   adapter: IRenderer + input + window for raylib
-  -> Nerdcraft.Persistence.Sqlite adapter: IChunkStore, IPlayerStore and IWorldCatalog on SQLite world files (the only project that uses SQLite or zstd)
+  -> Nerdcraft.Persistence.Sqlite adapter: IChunkStore, IPlayerStore, IWorldClockStore and IWorldCatalog on SQLite world files (the only project that uses SQLite or zstd)
   -> Nerdcraft.Persistence.Json   adapter: ISettingsStore on a JSON settings file
   -> Nerdcraft.Application        use cases and ports
        -> Nerdcraft.Domain        blocks, chunks, world, terrain generation (no dependencies)
@@ -72,6 +72,21 @@ The host supplies simulation and elapsed UI deltas to `NerdcraftGame.Update`. Th
 simulation delta to limit gameplay steps after a hitch and passes uncapped frame time as the UI delta.
 Application advances HUD timers that continue during pause using the UI delta and computes label visibility
 and opacity. Renderers draw the resulting `HudView`.
+
+## Time of day and lighting
+
+`WorldTime` (Domain) counts the world's ticks; a day is 24000 of them, 20 minutes at 20 Hz. `NerdcraftGame` advances it by the
+simulation time of each unpaused update, and it reads no real clock. `SkyView.At` (Application) turns a time into what a renderer
+needs: the sky color (also the fog color), the sun's direction (the moon is opposite), the daylight strength and how visible the
+stars are. A renderer receives it in `IRenderer.BeginFrame` and decides only how to draw it. The title and world screens use
+`SkyView.Noon`.
+
+Each vertex carries two light levels from 0 to 15 (`MeshData.Light`), apart from the face shade and ambient occlusion in its
+color: skylight and block light. The shader lights a surface by `max(skylight * daylight, block light)`, with a small floor so
+night stays readable. Day and night are therefore one shader value and never remesh a chunk, and light from emitters such as
+torches will not dim at night. Light does not spread through the world yet: the mesher gives every vertex full skylight and no
+block light, so caves are as bright as open ground. Adding propagation means computing those two values, flood-filled across
+chunk borders, without changing the vertex layout or the renderer port.
 
 ## Block interaction
 
@@ -200,6 +215,12 @@ single-player game uses the id `NerdcraftGame.LocalPlayerId`; a server would use
 - **Shutdown order:** dispose the game first (it saves its edits and stops the workers), then the `SqliteWorld` (it commits the
   queue, gives a running backup 2 seconds to finish and then abandons it, empties the log and marks the shutdown clean).
 
+`IWorldClockStore` is the port for the world's time, implemented by `world.Clock` and kept in `world_meta`. `NerdcraftGame`
+reads it while it is constructed and saves it, just before the player, whenever it would save the player and the time has
+changed. Clock writes share the chunk writer's queue and are held with chunk edits until a player save, so a changed time also
+makes the game save an unchanged player. Like an unreadable player, an unreadable time, or one so large that the clock could
+overflow, makes opening the world fail before a backup starts, naming the newest backup.
+
 `IWorldCatalog` is the port for managing worlds: list, create, rename and delete. `SqliteWorldCatalog` implements it over
 the `worlds` folder, where each subfolder is one world and its name is the world's id. A new folder is named after the world and
 keeps that name when the world is renamed. Listing reads each `world.db` without locking, adds up the sizes of the files in each world's folder (backups included), and
@@ -213,8 +234,8 @@ deletion that fails partway can be retried. A failed creation removes what it ma
 The world directory holds `world.db`, `backups/` and `session.lock`. The lock is held while the world is open, so a second
 process fails to open it instead of corrupting it. `world.db` has three tables:
 
-- `world_meta`: name, seed, height range, generator name and version, creation, last played and backup times, and a
-  `clean_shutdown` flag, so a world reopens with its own seed and bounds. A world made before worlds had names has none and is
+- `world_meta`: name, seed, height range, generator name and version, creation, last played and backup times, the world's
+  time (`time_ticks`), and a `clean_shutdown` flag, so a world reopens with its own seed and bounds. A world made before worlds had names has none and is
   listed under its folder name. `PRAGMA application_id` marks the file and `user_version` is the schema version;
   a file from a newer version, or one that is not a world, is refused untouched. An older schema is upgraded in one
   transaction when the world is opened (version 2 added `players`), after which older versions of the game refuse it.
@@ -234,8 +255,8 @@ Upkeep is automatic (`SqliteMaintenance`, on the writer or in the background, ti
   leftover). The newest three copies are kept, and the time is recorded only on success, so an abandoned one is retried next launch.
 - When the writer has been idle for 2 seconds, at most every 5 minutes, it moves the log into the database without blocking and
   returns a bounded number of free pages to the file system (`auto_vacuum = INCREMENTAL`).
-- On dispose it returns free pages, empties the log (`wal_checkpoint(TRUNCATE)`) and marks the shutdown clean, unless a column or
-  player read failed (unreadable blob or damaged page), in which case it stays unclean so the next open runs the integrity check. A read
+- On dispose it returns free pages, empties the log (`wal_checkpoint(TRUNCATE)`) and marks the shutdown clean, unless a column,
+  player or time read failed (unreadable value or damaged page), in which case it stays unclean so the next open runs the integrity check. A read
   failure is never papered over by regenerating the chunk, since that would discard the player's edits; it is reported as an
   `InvalidDataException` (or `IOException` for other database errors) naming the chunk or column. `Program.cs` reports any
   failure of the game loop or of shutdown on the console and in `crash.log`, then still saves and closes the world.

@@ -331,6 +331,98 @@ public class NerdcraftGameTests
     }
 
     [Fact]
+    public void Constructor_WithSavedTime_RendersThatTime()
+    {
+        InMemoryWorldClockStore clock = new() { Time = new WorldTime(18000) };
+        NerdcraftGame game = CreateClockGame(clock);
+        FakeRenderer renderer = new();
+
+        game.Render(renderer);
+
+        Assert.Equal(SkyView.At(new WorldTime(18000)), renderer.Skies[^1]);
+    }
+
+    [Fact]
+    public async Task DisposeAsync_AfterPlaying_SavesTheAdvancedTime()
+    {
+        InMemoryWorldClockStore clock = new() { Time = new WorldTime(500) };
+        NerdcraftGame game = CreateClockGame(clock);
+
+        game.Update(default, 2f);
+        await game.DisposeAsync();
+
+        Assert.Equal(new WorldTime(540), clock.Time);
+    }
+
+    [Fact]
+    public async Task Update_WhilePaused_DoesNotAdvanceTime()
+    {
+        InMemoryWorldClockStore clock = new() { Time = new WorldTime(500) };
+        NerdcraftGame game = CreateClockGame(clock);
+
+        game.Update(TogglePause, 2f);
+        game.Update(default, 2f);
+        await game.DisposeAsync();
+
+        Assert.Equal(new WorldTime(500), clock.Time);
+    }
+
+    // An SQLite world holds the time back until a player save, so an otherwise unchanged player must be saved too.
+    [Fact]
+    public void Update_AutosaveWithOnlyTheTimeChanged_SavesThePlayer()
+    {
+        InMemoryPlayerStore players = new();
+        NerdcraftGame game = CreateClockGame(new InMemoryWorldClockStore(), players);
+        game.Update(default, 0f, 1000f);
+        int saved = players.SaveCount;
+
+        game.Update(default, 0.05f, 1000f);
+
+        Assert.Equal(saved + 1, players.SaveCount);
+    }
+
+    [Fact]
+    public async Task Update_ChunkUnloadedWithoutAPlayerStore_SavesTheClockOnce()
+    {
+        InMemoryChunkStore store = new();
+        ChunkPosition position = new(0, 0, 0);
+        VoxelWorld world = new();
+        InMemoryWorldClockStore clock = new();
+        NerdcraftGame game = new(
+            new GameSettings { RenderDistance = 0, Bounds = TestWorlds.OneRow },
+            new InlineChunkWorkQueue(new HalfSlabGenerator(), new CulledChunkMesher(), store), world, store: store, clockStore: clock);
+        game.Update(default, 0f, 0f); // Requests the terrain; the next update installs it.
+        game.Update(default, 0f, 0f);
+        Assert.True(world.SetBlock(new BlockPosition(1, Chunk.Size - 1, 1), BlockTypes.Stone));
+        InputState fly = new(Vector2.Zero, Vector2.Zero, false, false) { ToggleFly = true };
+        InputState forward = new(new Vector2(0f, 1f), Vector2.Zero, false, false);
+        game.Update(fly, 0f, 0f);
+
+        // Flies until the edited chunk unloads. No real time passes, so no autosave is due.
+        for (int frame = 0; frame < 200 && store.SaveCount(position) == 0; frame++)
+        {
+            game.Update(forward, 0.05f, 0f);
+        }
+
+        Assert.Equal(1, store.SaveCount(position));
+        int saved = clock.SaveCount;
+
+        game.Update(default, 0.05f, 0f);
+        game.Update(default, 0.05f, 0f);
+
+        Assert.Equal(saved, clock.SaveCount);
+        await game.DisposeAsync();
+    }
+
+    // No chunks are loaded under the player by these updates alone, so the player holds still.
+    private static NerdcraftGame CreateClockGame(IWorldClockStore clock, IPlayerStore? players = null)
+    {
+        GameSettings settings = new() { RenderDistance = 0, Bounds = TestWorlds.OneRow };
+        InlineChunkWorkQueue queue = new(new HalfSlabGenerator(), new CulledChunkMesher());
+        return new NerdcraftGame(settings, queue, new VoxelWorld(), playerStore: players, clockStore: clock);
+    }
+
+    [Fact]
     public async Task Create_WithFactoryWiring_UploadsTerrainAndDisposes()
     {
         FakeRenderer renderer = new();

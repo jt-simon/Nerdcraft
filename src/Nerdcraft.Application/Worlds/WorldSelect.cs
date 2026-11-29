@@ -127,7 +127,7 @@ public sealed class WorldSelect : IAsyncDisposable
     {
         if (_scene is null)
         {
-            renderer.BeginFrame(Camera, NerdcraftGame.SkyColor, NoFog);
+            renderer.BeginFrame(Camera, SkyView.Noon, NoFog);
         }
         else
         {

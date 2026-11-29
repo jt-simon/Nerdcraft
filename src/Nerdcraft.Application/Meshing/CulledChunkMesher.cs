@@ -16,7 +16,7 @@ namespace Nerdcraft.Application.Meshing;
 /// coordinates stay precise. Each face carries UVs into the texture atlas of <see cref="BlockPalette.Atlas"/>, with the
 /// image's top edge toward +Y on side faces. Ambient occlusion is baked into the vertex colors: each vertex is darkened by how
 /// many opaque blocks crowd its corner, which makes individual blocks and creases visible. Translucent blocks
-/// do not occlude.
+/// do not occlude. Every vertex gets full skylight and no block light, because light does not spread through the world yet.
 /// </summary>
 public sealed class CulledChunkMesher : IChunkMesher
 {
@@ -206,6 +206,7 @@ public sealed class CulledChunkMesher : IChunkMesher
         private readonly float[] _normals = ArrayPool<float>.Shared.Rent(MaxVertices * 3);
         private readonly float[] _texCoords = ArrayPool<float>.Shared.Rent(MaxVertices * 2);
         private readonly byte[] _colors = ArrayPool<byte>.Shared.Rent(MaxVertices * 4);
+        private readonly byte[] _light = ArrayPool<byte>.Shared.Rent(MaxVertices * 2);
         private readonly ushort[] _indices = ArrayPool<ushort>.Shared.Rent(MaxVertices / 4 * 6);
         private int _vertexCount;
         private int _indexCount;
@@ -241,6 +242,11 @@ public sealed class CulledChunkMesher : IChunkMesher
                 _colors[c + 1] = g;
                 _colors[c + 2] = b;
                 _colors[c + 3] = tint.A;
+
+                // Light propagation will fill these; until then everything is open to the sky and nothing glows.
+                int l = (_vertexCount + corner) * 2;
+                _light[l] = MeshData.MaxLightLevel;
+                _light[l + 1] = 0;
             }
 
             // Split the quad along the diagonal whose corners are darker in total. Splitting along the other one
@@ -268,6 +274,7 @@ public sealed class CulledChunkMesher : IChunkMesher
             _normals.AsSpan(0, _vertexCount * 3),
             _texCoords.AsSpan(0, _vertexCount * 2),
             _colors.AsSpan(0, _vertexCount * 4),
+            _light.AsSpan(0, _vertexCount * 2),
             _indices.AsSpan(0, _indexCount));
 
         public void Dispose()
@@ -276,6 +283,7 @@ public sealed class CulledChunkMesher : IChunkMesher
             ArrayPool<float>.Shared.Return(_normals);
             ArrayPool<float>.Shared.Return(_texCoords);
             ArrayPool<byte>.Shared.Return(_colors);
+            ArrayPool<byte>.Shared.Return(_light);
             ArrayPool<ushort>.Shared.Return(_indices);
         }
     }

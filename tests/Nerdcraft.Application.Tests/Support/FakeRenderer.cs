@@ -55,8 +55,12 @@ public sealed class FakeRenderer : IRenderer
 
     public List<DistanceFog> FogRanges { get; } = [];
 
-    public void BeginFrame(CameraView camera, Color clearColor, DistanceFog fog)
+    /// <summary>Sky passed to each <see cref="BeginFrame"/>.</summary>
+    public List<SkyView> Skies { get; } = [];
+
+    public void BeginFrame(CameraView camera, SkyView sky, DistanceFog fog)
     {
+        Skies.Add(sky);
         Cameras.Add(camera);
         CameraForwards.Add(Vector3.Normalize(camera.Target - camera.Position));
         FogRanges.Add(fog);

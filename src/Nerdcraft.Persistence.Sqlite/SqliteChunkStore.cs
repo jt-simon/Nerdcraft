@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 using System.Buffers;
+using System.Globalization;
 using System.Runtime.ExceptionServices;
 using System.Threading.Channels;
 
@@ -14,13 +15,13 @@ using Nerdcraft.Domain.World;
 namespace Nerdcraft.Persistence.Sqlite;
 
 /// <summary>
-/// The chunk and player tables of a world. Saves are copied and queued, and one writer task commits them in batches on the writer
+/// The chunk and player tables of a world, and its clock. Saves are copied and queued, and one writer task commits them in batches on the writer
 /// connection. Until a <see cref="IChunkStore.Save"/> is committed it also sits in an in-memory overlay that reads check first,
 /// so a read always sees the latest save. Reads use their own pooled read-only connections, which WAL mode lets run beside the writer.
 /// Generated terrain is not kept in the overlay and its queue is bounded, so memory stays bounded when generation outruns the disk.
-/// Player saves share the queue and the writer. Once the player store has been used, the writer holds each chunk edit until a player
-/// save follows it and commits the two in one transaction (or commits what is held on dispose), so after a crash the saved players
-/// and the saved edits agree. Generated terrain is never held.
+/// Player and clock saves share the queue and the writer. Once the player store has been used, the writer holds each chunk edit and
+/// clock save until a player save follows it and commits them in one transaction (or commits what is held on dispose), so after a
+/// crash the saved players, edits and time agree. Generated terrain is never held.
 /// </summary>
 internal sealed class SqliteChunkStore : IAsyncDisposable
 {
@@ -28,6 +29,10 @@ internal sealed class SqliteChunkStore : IAsyncDisposable
     internal const int DefaultMaxPendingGenerated = 1024;
 
     private const int MaxBatch = 512;
+
+    // Far beyond any time that can be played to, and far enough below the type's limit that the clock never overflows.
+    private const long MaxLoadableTicks = long.MaxValue / 2;
+
     private static readonly TimeSpan IdleDelay = TimeSpan.FromSeconds(2);
 
     private readonly SqliteConnection _writer;
@@ -39,6 +44,7 @@ internal sealed class SqliteChunkStore : IAsyncDisposable
     private readonly object _gate = new();
     private readonly Dictionary<long, Pending> _pending = [];
     private readonly Dictionary<string, PendingPlayer> _pendingPlayers = new(StringComparer.Ordinal);
+    private PendingTime? _pendingTime; // Guarded by _gate.
     private readonly SemaphoreSlim _generatedSlots;
     private readonly int _maxPendingGenerated;
     private readonly Task _writerTask;
@@ -65,7 +71,7 @@ internal sealed class SqliteChunkStore : IAsyncDisposable
         _writerTask = Task.Run(RunWriterAsync);
     }
 
-    /// <summary>True once any column or player read failed because the stored data could not be read, so the file should be checked at the next open.</summary>
+    /// <summary>True once any column, player or clock read failed because the stored data could not be read, so the file should be checked at the next open.</summary>
     internal bool ReadFailed => Volatile.Read(ref _readFailed) != 0;
 
     /// <summary>The most generated chunks that were ever waiting for the writer at once.</summary>
@@ -76,6 +82,9 @@ internal sealed class SqliteChunkStore : IAsyncDisposable
 
     /// <summary>The player store of this world, which shares this store's writer.</summary>
     public IPlayerStore Players => new PlayerStore(this);
+
+    /// <summary>The clock store of this world, which shares this store's writer.</summary>
+    public IWorldClockStore Clock => new ClockStore(this);
 
     /// <summary>Stops accepting saves, commits everything queued, and stops the writer. Rethrows the exception that stopped the writer, if any.</summary>
     public ValueTask DisposeAsync() => new(_disposal ??= DisposeCoreAsync());
@@ -345,6 +354,72 @@ internal sealed class SqliteChunkStore : IAsyncDisposable
         return PlayerCodec.Blob(command.ExecuteScalar());
     }
 
+    private void SaveTime(WorldTime time)
+    {
+        ThrowIfFaulted();
+        ArgumentOutOfRangeException.ThrowIfNegative(time.Ticks, nameof(time));
+        bool queued;
+        lock (_gate)
+        {
+            long sequence = ++_sequence;
+            queued = TryEnqueue(new WriteItem(0, [], sequence, OnlyIfAbsent: false, Time: time));
+            if (queued)
+            {
+                _pendingTime = new PendingTime(time, sequence);
+            }
+        }
+
+        if (!queued)
+        {
+            ThrowIfFaulted();
+            throw new ObjectDisposedException(nameof(SqliteChunkStore));
+        }
+    }
+
+    private WorldTime? LoadTime()
+    {
+        ThrowIfFaulted();
+        lock (_gate)
+        {
+            if (_pendingTime is { } pending)
+            {
+                return pending.Time;
+            }
+        }
+
+        try
+        {
+            using SqliteConnection connection = new(_readConnectionString);
+            connection.Open();
+            return ReadStoredTime(connection);
+        }
+        catch (InvalidDataException)
+        {
+            Volatile.Write(ref _readFailed, 1);
+            throw;
+        }
+        catch (SqliteException exception)
+        {
+            Volatile.Write(ref _readFailed, 1);
+            string message = $"The saved world time could not be read: {exception.Message}";
+            throw exception.SqliteErrorCode is 11 or 26 ? new InvalidDataException(message, exception) : new IOException(message, exception);
+        }
+    }
+
+    // The time in the table, or null when none was ever saved. Opening a world checks it with this too.
+    internal static WorldTime? ReadStoredTime(SqliteConnection connection)
+    {
+        string? stored = WorldMeta.Get(connection, WorldMeta.TimeTicks);
+        if (stored is null)
+        {
+            return null;
+        }
+
+        return long.TryParse(stored, NumberStyles.None, CultureInfo.InvariantCulture, out long ticks) && ticks <= MaxLoadableTicks
+            ? new WorldTime(ticks)
+            : throw new InvalidDataException($"The saved world time '{stored}' is not a usable tick count.");
+    }
+
     private bool TryEnqueue(WriteItem item)
     {
         Interlocked.Increment(ref _queued);
@@ -464,6 +539,12 @@ internal sealed class SqliteChunkStore : IAsyncDisposable
                     continue;
                 }
 
+                if (item.Time is { } time)
+                {
+                    WorldMeta.Set(_writer, WorldMeta.TimeTicks, time.Ticks.ToString(CultureInfo.InvariantCulture));
+                    continue;
+                }
+
                 SqliteCommand command = item.OnlyIfAbsent ? insertNew : upsert;
                 command.Parameters["$key"].Value = item.Key;
                 command.Parameters["$data"].Value = _codec.Encode(item.Blocks.AsSpan(0, Chunk.Volume));
@@ -484,6 +565,13 @@ internal sealed class SqliteChunkStore : IAsyncDisposable
                     if (_pendingPlayers.TryGetValue(written.Id, out PendingPlayer latest) && latest.Sequence == item.Sequence)
                     {
                         _pendingPlayers.Remove(written.Id);
+                    }
+                }
+                else if (item.Time is not null)
+                {
+                    if (_pendingTime is { } latestTime && latestTime.Sequence == item.Sequence)
+                    {
+                        _pendingTime = null;
                     }
                 }
                 else if (item.Sequence != 0 && _pending.TryGetValue(item.Key, out Pending pending) && pending.Sequence == item.Sequence)
@@ -537,8 +625,9 @@ internal sealed class SqliteChunkStore : IAsyncDisposable
 
     // Sequence 0 marks generated terrain, which is not kept in the overlay. A generated item's array is pooled and owned by the
     // queue until it is written; an edit's array is a plain one shared with the overlay and never returned. A player item has a
-    // Player instead of a chunk key and blocks.
-    private readonly record struct WriteItem(long Key, BlockId[] Blocks, long Sequence, bool OnlyIfAbsent, PlayerWrite? Player = null);
+    // Player, and a clock item a Time, instead of a chunk key and blocks.
+    private readonly record struct WriteItem(
+        long Key, BlockId[] Blocks, long Sequence, bool OnlyIfAbsent, PlayerWrite? Player = null, WorldTime? Time = null);
 
     private sealed record PlayerWrite(string Id, byte[] Data);
 
@@ -546,11 +635,20 @@ internal sealed class SqliteChunkStore : IAsyncDisposable
 
     private readonly record struct PendingPlayer(byte[] Data, long Sequence);
 
+    private readonly record struct PendingTime(WorldTime Time, long Sequence);
+
     private sealed class PlayerStore(SqliteChunkStore core) : IPlayerStore
     {
         public SavedPlayer? Load(string playerId) => core.LoadPlayer(playerId);
 
         public void Save(string playerId, SavedPlayer player) => core.SavePlayer(playerId, player);
+    }
+
+    private sealed class ClockStore(SqliteChunkStore core) : IWorldClockStore
+    {
+        public WorldTime? Load() => core.LoadTime();
+
+        public void Save(WorldTime time) => core.SaveTime(time);
     }
 
     private sealed class DimensionStore(SqliteChunkStore core, byte dimension) : IChunkStore

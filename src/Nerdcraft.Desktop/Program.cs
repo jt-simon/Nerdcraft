@@ -92,7 +92,8 @@ try
 
                     // A saved world keeps the seed and height range it was created with.
                     game = NerdcraftGame.Create(
-                        settings with { Seed = world.Seed, Bounds = world.Bounds }, world.Chunks(0), settingsStore, world.Players, respawn);
+                        settings with { Seed = world.Seed, Bounds = world.Bounds }, world.Chunks(0), settingsStore, world.Players, respawn,
+                        world.Clock);
                     // The click on Play may still be held, and the game loop's capture of the cursor makes the pointer jump. The
                     // cursor is not captured here: a second window update in one frame would act on an F11 press twice.
                     game.IgnoreInputFromMenu();

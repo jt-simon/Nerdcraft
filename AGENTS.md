@@ -42,7 +42,7 @@ runs build, format check and tests, so all three must pass locally first.
 | You are adding... | It goes in |
 | --- | --- |
 | A game rule or world data (blocks, chunks, terrain) | `Nerdcraft.Domain` |
-| Something the game needs from the outside world | A port interface in `Nerdcraft.Application` (like `IRenderer`, `IChunkWorkQueue`, `IChunkStore`, `IPlayerStore`, `ISettingsStore`), implemented in an adapter project |
+| Something the game needs from the outside world | A port interface in `Nerdcraft.Application` (like `IRenderer`, `IChunkWorkQueue`, `IChunkStore`, `IPlayerStore`, `IWorldClockStore`, `ISettingsStore`), implemented in an adapter project |
 | Any call into raylib or another engine | `Nerdcraft.Rendering.*` only |
 | Any call into SQLite or a compression library, or any file format of a saved world or of user settings | `Nerdcraft.Persistence.*` only |
 | A user setting | `GameSettings` (Application) with its range rule; a saved one is also read and written in `JsonSettingsStore` |
@@ -92,9 +92,9 @@ this behavior? (3) is it uncovered today?
 
 - A change seems to need a new package, project or reference.
 - You would change a port interface (`IRenderer`, `IChunkWorkQueue`, `IChunkMesher`, `ITerrainGenerator`,
-  `IChunkStore`, `IPlayerStore`, `ISettingsStore`) and the task did not clearly require it. If the task does require it, go ahead, but in the same change
+  `IChunkStore`, `IPlayerStore`, `IWorldClockStore`, `ISettingsStore`) and the task did not clearly require it. If the task does require it, go ahead, but in the same change
   update every implementation and fake (for `IRenderer`: `RaylibRenderer` and `FakeRenderer`; for `IChunkStore`:
-  `SqliteChunkStore` and `InMemoryChunkStore`; for `IPlayerStore`: the player view in `SqliteChunkStore` and `InMemoryPlayerStore`; for `ISettingsStore`: `JsonSettingsStore` and `InMemorySettingsStore`), document the new member's
+  `SqliteChunkStore` and `InMemoryChunkStore`; for `IPlayerStore`: the player view in `SqliteChunkStore` and `InMemoryPlayerStore`; for `IWorldClockStore`: the clock view in `SqliteChunkStore` and `InMemoryWorldClockStore`; for `ISettingsStore`: `JsonSettingsStore` and `InMemorySettingsStore`), document the new member's
   contract, and name the signature change in your final summary.
 - You would edit `Directory.*.props`, `.editorconfig`, `global.json`, `.github/` or `AGENTS.md`.
 - You would bump `<Version>` in `Directory.Build.props` or create a git tag. Releases are the maintainer's job.

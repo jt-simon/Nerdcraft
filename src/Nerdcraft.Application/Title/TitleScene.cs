@@ -112,7 +112,7 @@ public sealed class TitleScene : IAsyncDisposable
 
         _streamer.UploadCompleted(renderer);
         CameraView camera = Camera;
-        renderer.BeginFrame(camera, NerdcraftGame.SkyColor, _fog);
+        renderer.BeginFrame(camera, SkyView.Noon, _fog);
         Frustum frustum = Frustum.FromViewProjection(camera.CreateViewProjection(renderer.AspectRatio));
         _streamer.Draw(renderer, frustum, camera.Position, countMeshedChunks: false);
     }

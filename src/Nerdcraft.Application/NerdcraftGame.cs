@@ -32,7 +32,6 @@ public sealed class NerdcraftGame : IAsyncDisposable
     private static readonly Histogram<double> UploadTime = StreamingMetrics.Meter.CreateHistogram<double>("nerdcraft.upload.duration", "ms");
     private static readonly Histogram<double> DrawTime = StreamingMetrics.Meter.CreateHistogram<double>("nerdcraft.draw.duration", "ms");
 
-    internal static readonly Color SkyColor = new(135, 190, 235);
     private static readonly Color OutlineColor = new(0, 0, 0, 160);
 
     // Grows the outline a little past the block so its lines do not fight the block's own faces for depth.
@@ -53,6 +52,10 @@ public sealed class NerdcraftGame : IAsyncDisposable
     private readonly IPlayerStore? _playerStore;
     private SavedPlayer? _lastSavedPlayer; // What the player store holds; null when it holds nothing for this player.
     private long _chunksSavedWithPlayer; // The streamer's count of saved chunks at the last player save.
+    private readonly IWorldClockStore? _clockStore;
+    private WorldTime _time;
+    private WorldTime? _lastSavedTime; // What the clock store holds; null when it holds nothing.
+    private double _tickLeftover; // The part of a tick not yet added to the clock.
     private float _farPlane;
     private DistanceFog _distanceFog;
     private bool _showDebug;
@@ -87,19 +90,27 @@ public sealed class NerdcraftGame : IAsyncDisposable
     /// True to start a saved player at the spawn point, standing and looking the default way, but with their saved hotbar. A way out
     /// when the place they were saved keeps the game from running.
     /// </param>
+    /// <param name="clockStore">
+    /// Optional clock storage for this world. The time is read here, on the calling thread; with no store, or nothing saved, it is
+    /// <see cref="WorldTime.NewWorld"/>. It is saved whenever the player would be and it has changed since its last save, just before
+    /// the player, which is then saved even if unchanged. The caller owns the store and disposes it after this game.
+    /// </param>
     /// <exception cref="ArgumentOutOfRangeException">A value in <paramref name="settings"/> is out of range.</exception>
-    /// <exception cref="InvalidDataException">The saved player is unreadable.</exception>
-    /// <exception cref="IOException">The saved player cannot be read.</exception>
+    /// <exception cref="InvalidDataException">The saved player or time is unreadable.</exception>
+    /// <exception cref="IOException">The saved player or time cannot be read.</exception>
     public NerdcraftGame(
         GameSettings settings, IChunkWorkQueue workQueue, VoxelWorld world, float spawnHeight = 56f, IChunkStore? store = null,
-        ISettingsStore? settingsStore = null, IPlayerStore? playerStore = null, bool respawn = false)
-        : this(settings, workQueue, world, spawnHeight, store, settingsStore, playerStore, playerStore?.Load(LocalPlayerId), respawn)
+        ISettingsStore? settingsStore = null, IPlayerStore? playerStore = null, bool respawn = false, IWorldClockStore? clockStore = null)
+        : this(
+            settings, workQueue, world, spawnHeight, store, settingsStore, playerStore, playerStore?.Load(LocalPlayerId), respawn,
+            clockStore, clockStore?.Load())
     {
     }
 
     private NerdcraftGame(
         GameSettings settings, IChunkWorkQueue workQueue, VoxelWorld world, float spawnHeight, IChunkStore? store,
-        ISettingsStore? settingsStore, IPlayerStore? playerStore, SavedPlayer? saved, bool respawn)
+        ISettingsStore? settingsStore, IPlayerStore? playerStore, SavedPlayer? saved, bool respawn,
+        IWorldClockStore? clockStore, WorldTime? savedTime)
     {
         settings.Validate();
         _settings = settings;
@@ -110,6 +121,9 @@ public sealed class NerdcraftGame : IAsyncDisposable
         _streamer = new ChunkStreamer(world, workQueue, settings, store);
         _playerStore = playerStore;
         _lastSavedPlayer = saved;
+        _clockStore = clockStore;
+        _lastSavedTime = savedTime;
+        _time = savedTime ?? WorldTime.NewWorld;
         PlayerAbilities abilities = new(CanFly: true, CanNoclip: true);
         _player = new LocalPlayer(StartingState(saved, spawnHeight, settings.Bounds, abilities, respawn), world, settings.Bounds, abilities);
         _player.ApplySettings(settings.ViewBobbing, settings.MouseSensitivity, settings.InvertMouseY);
@@ -154,10 +168,26 @@ public sealed class NerdcraftGame : IAsyncDisposable
         inventory.Select(saved.SelectedSlot);
     }
 
-    private void SavePlayer()
+    // The clock goes first, because the player save that follows is what commits it.
+    private void SaveClockAndPlayer()
+    {
+        bool timeChanged = false;
+        if (_clockStore is { } clock && _time != _lastSavedTime)
+        {
+            clock.Save(_time);
+            _lastSavedTime = _time;
+            timeChanged = true;
+        }
+
+        SavePlayer(commit: timeChanged);
+    }
+
+    private void SavePlayer(bool commit)
     {
         if (_playerStore is null)
         {
+            // Still noted as handled, or every later update would take these chunks as new and save the clock again.
+            _chunksSavedWithPlayer = _streamer.ChunksSaved;
             return;
         }
 
@@ -172,10 +202,10 @@ public sealed class NerdcraftGame : IAsyncDisposable
             Dimension: 0, _player.State.Position, _player.YawDegrees, _player.PitchDegrees, _player.State.Flying,
             _player.State.Noclip, inventory.SelectedSlot, slots);
 
-        // An unchanged player is not saved again, so an idle game leaves the store idle. After a chunk save it is saved anyway,
-        // because the store may hold the chunks back until then.
+        // An unchanged player is not saved again, so a paused game leaves the store idle. After a chunk or clock save it is saved
+        // anyway, because the store may hold those back until then.
         long chunksSaved = _streamer.ChunksSaved;
-        if (chunksSaved != _chunksSavedWithPlayer || !current.Equals(_lastSavedPlayer))
+        if (commit || chunksSaved != _chunksSavedWithPlayer || !current.Equals(_lastSavedPlayer))
         {
             _playerStore.Save(LocalPlayerId, current);
             _lastSavedPlayer = current;
@@ -200,20 +230,22 @@ public sealed class NerdcraftGame : IAsyncDisposable
     /// <param name="settingsStore">Optional settings storage that menu changes are saved to; see the constructor.</param>
     /// <param name="playerStore">Optional player storage of the same world as <paramref name="store"/>; see the constructor.</param>
     /// <param name="respawn">True to start a saved player at the spawn point with their saved hotbar; see the constructor.</param>
+    /// <param name="clockStore">Optional clock storage of the same world as <paramref name="store"/>; see the constructor.</param>
     /// <exception cref="ArgumentOutOfRangeException">A value in <paramref name="settings"/> is out of range.</exception>
-    /// <exception cref="InvalidDataException">The saved player is unreadable.</exception>
-    /// <exception cref="IOException">The saved player cannot be read.</exception>
+    /// <exception cref="InvalidDataException">The saved player or time is unreadable.</exception>
+    /// <exception cref="IOException">The saved player or time cannot be read.</exception>
     public static NerdcraftGame Create(
         GameSettings settings, IChunkStore? store = null, ISettingsStore? settingsStore = null, IPlayerStore? playerStore = null,
-        bool respawn = false)
+        bool respawn = false, IWorldClockStore? clockStore = null)
     {
         settings.Validate();
         SavedPlayer? saved = playerStore?.Load(LocalPlayerId); // Before the workers start, so a failure leaves none running.
+        WorldTime? savedTime = clockStore?.Load();
         HeightmapTerrainGenerator generator = new(settings.Seed, settings.Bounds);
         ChunkPipeline pipeline = new(generator, new CulledChunkMesher(), settings.WorkerCount, settings.Bounds, store: store);
         return new NerdcraftGame(
             settings, pipeline, new VoxelWorld(), Math.Max(generator.SurfaceHeight(8, 8), HeightmapTerrainGenerator.SeaLevel) + 1, store,
-            settingsStore, playerStore, saved, respawn);
+            settingsStore, playerStore, saved, respawn, clockStore, savedTime);
     }
 
     /// <summary>True while the pause or settings menu is open. The host should release the cursor then, and capture it otherwise.</summary>
@@ -246,9 +278,9 @@ public sealed class NerdcraftGame : IAsyncDisposable
 
     /// <summary>
     /// Advances the player by <paramref name="deltaSeconds"/> and requests any chunks they now need. Every <see cref="GameSettings.AutosaveSeconds"/>
-    /// of real time it also saves edited chunks to the chunk store and then the player to the player store, where there is one. When
-    /// edited chunks are saved as they unload, it saves the player in the same call. Leaving the settings menu after a change starts
-    /// saving the settings, without waiting for it. Does not touch the renderer.
+    /// of real time it also saves edited chunks to the chunk store, then the time to the clock store and the player to the player
+    /// store, where there is one. When edited chunks are saved as they unload, it saves the time and the player in the same call.
+    /// Leaving the settings menu after a change starts saving the settings, without waiting for it. Does not touch the renderer.
     /// </summary>
     /// <param name="input">
     /// This frame's input. Toggles the debug overlay when <see cref="InputState.ToggleDebug"/> is set, and flight and noclip likewise.
@@ -259,14 +291,17 @@ public sealed class NerdcraftGame : IAsyncDisposable
     /// when the menu closes does nothing until released. Look input is ignored on the frame the menu closes and the two after it,
     /// because the host re-captures the cursor then and the pointer jumps.
     /// </param>
-    /// <param name="deltaSeconds">Simulation time since the previous frame, in seconds. The host may clamp it so a hitch does not fling the camera.</param>
+    /// <param name="deltaSeconds">
+    /// Simulation time since the previous frame, in seconds. The host may clamp it so a hitch does not fling the camera.
+    /// Also advances the world's clock, which stands still while a menu is open.
+    /// </param>
     /// <param name="uiDeltaSeconds">
     /// Real time since the previous frame, in seconds, before any clamp. Drives HUD timers such as the hotbar hover text and the
     /// autosave interval, so they keep real time while paused or when <paramref name="deltaSeconds"/> is clamped. A host that always
     /// passes 0 never autosaves.
     /// </param>
     /// <exception cref="Exception">
-    /// Rethrows a failure of the chunk or player store (for example a full disk) when saving or unloading, and a settings store
+    /// Rethrows a failure of the chunk, clock or player store (for example a full disk) when saving or unloading, and a settings store
     /// failure other than <see cref="IOException"/> or <see cref="UnauthorizedAccessException"/>, which are reported in
     /// <see cref="SettingsSaveError"/> instead.
     /// </exception>
@@ -334,6 +369,7 @@ public sealed class NerdcraftGame : IAsyncDisposable
 
             _player.Update(input, deltaSeconds);
             _interactor.Update(input, deltaSeconds, _player);
+            AdvanceClock(deltaSeconds);
         }
 
         _streamer.Update(_player.EyePosition);
@@ -344,14 +380,22 @@ public sealed class NerdcraftGame : IAsyncDisposable
         {
             _secondsSinceSave = 0f;
             _streamer.SaveModified();
-            SavePlayer();
+            SaveClockAndPlayer();
         }
         else if (_streamer.ChunksSaved != _chunksSavedWithPlayer)
         {
-            SavePlayer(); // Chunks were saved as they unloaded; the player is committed with them.
+            SaveClockAndPlayer(); // Chunks were saved as they unloaded; the player is committed with them.
         }
 
         StreamingMetrics.RecordElapsed(UpdateTime, started);
+    }
+
+    private void AdvanceClock(float deltaSeconds)
+    {
+        _tickLeftover += deltaSeconds * (double)PlayerMovement.TicksPerSecond;
+        long ticks = (long)_tickLeftover;
+        _tickLeftover -= ticks;
+        _time = _time.Advance(ticks);
     }
 
     /// <summary>Uploads finished meshes and draws one frame. Must run on the thread that owns the graphics context.</summary>
@@ -366,7 +410,7 @@ public sealed class NerdcraftGame : IAsyncDisposable
         CameraView view = _player.ToView(_settings.FovYDegrees, nearPlane: 0.1f, _farPlane);
         Frustum frustum = Frustum.FromViewProjection(view.CreateViewProjection(renderer.AspectRatio));
 
-        renderer.BeginFrame(view, SkyColor, _distanceFog);
+        renderer.BeginFrame(view, SkyView.At(_time), _distanceFog);
         DrawStats stats = _streamer.Draw(renderer, frustum, view.Position, countMeshedChunks: _showDebug);
         string? targetName = null;
         if (!IsPaused && _player.Target() is { } hit)
@@ -497,13 +541,14 @@ public sealed class NerdcraftGame : IAsyncDisposable
     }
 
     /// <summary>
-    /// Saves edited chunks to the chunk store and then the player to the player store, discards any staged CPU mesh, stops background workers and waits for them to finish.
+    /// Saves edited chunks to the chunk store, then the time to the clock store and the player to the player store, discards any
+    /// staged CPU mesh, stops background workers and waits for them to finish.
     /// Call when frames have stopped. The renderer's owner is responsible for releasing its remaining GPU resources, and the
     /// stores' owner for disposing them afterwards. Unsaved settings changes are saved too, after the world, and waited for;
     /// check <see cref="SettingsSaveError"/> afterwards.
     /// </summary>
     /// <exception cref="Exception">
-    /// Rethrows a failure of the chunk or player store while saving, after the workers have stopped, and a settings store failure other than
+    /// Rethrows a failure of the chunk, clock or player store while saving, after the workers have stopped, and a settings store failure other than
     /// <see cref="IOException"/> or <see cref="UnauthorizedAccessException"/>. When both the world and the settings fail, the
     /// world's failure is thrown and the settings failure is left in <see cref="SettingsSaveError"/>.
     /// </exception>
@@ -541,7 +586,7 @@ public sealed class NerdcraftGame : IAsyncDisposable
         {
             // The player goes after the chunks, so it is not stored ahead of the ground it stands on.
             _streamer.SaveModified();
-            SavePlayer();
+            SaveClockAndPlayer();
         }
         finally
         {

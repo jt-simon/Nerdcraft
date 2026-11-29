@@ -29,16 +29,31 @@ public sealed unsafe class RaylibRenderer : IRenderer, IDisposable
     // Pixels kept clear between a button's text and its left and right edges.
     private const float ButtonTextMargin = 6f;
 
+    private const int StarCount = 600;
+    private const int StarSeed = 1;
+
+    // The sky is drawn this fraction of the way to the far plane; sizes below are fractions of that distance.
+    private const float SkyDistanceFraction = 0.5f;
+    private const float SunHalfSize = 0.07f;
+    private const float MoonHalfSize = 0.05f;
+    private const float StarHalfSize = 0.0018f;
+
+    // The sun, moon and stars below this height (as a fraction of the sky's radius) are not drawn, so they do not show
+    // under the horizon where terrain has not loaded.
+    private const float SkyCutoffHeight = -0.15f;
+
     private const string TerrainVertexShader = """
         #version 330
         in vec3 vertexPosition;
         in vec2 vertexTexCoord;
         in vec4 vertexColor;
+        in vec2 vertexTexCoord2;
         uniform mat4 mvp;
         uniform mat4 matModel;
         uniform vec4 fogParameters;
         out vec2 fragTexCoord;
         out vec4 fragColor;
+        out vec2 fragLight;
         out vec2 cameraOffset;
 
         void main()
@@ -47,6 +62,7 @@ public sealed unsafe class RaylibRenderer : IRenderer, IDisposable
             gl_Position = mvp * position;
             fragTexCoord = vertexTexCoord;
             fragColor = vertexColor;
+            fragLight = vertexTexCoord2;
             cameraOffset = (matModel * position).xz - fogParameters.xy;
         }
         """;
@@ -55,16 +71,20 @@ public sealed unsafe class RaylibRenderer : IRenderer, IDisposable
         #version 330
         in vec2 fragTexCoord;
         in vec4 fragColor;
+        in vec2 fragLight;
         in vec2 cameraOffset;
         uniform sampler2D texture0;
         uniform vec4 colDiffuse;
         uniform vec4 fogParameters;
         uniform vec3 fogColor;
+        uniform float daylight;
         out vec4 finalColor;
 
         void main()
         {
             vec4 surface = texture(texture0, fragTexCoord) * colDiffuse * fragColor;
+            // Skylight (x) follows the time of day; block light (y) does not. Unlit surfaces keep a little brightness.
+            surface.rgb *= mix(0.15, 1.0, max(fragLight.x * daylight, fragLight.y));
             float distanceSquared = dot(cameraOffset, cameraOffset);
             float fog = smoothstep(fogParameters.z, fogParameters.w, distanceSquared);
             finalColor = vec4(mix(surface.rgb, fogColor, fog), surface.a);
@@ -73,7 +93,7 @@ public sealed unsafe class RaylibRenderer : IRenderer, IDisposable
 
     private static readonly Meter Metrics = new("Nerdcraft.Raylib");
     private static readonly Histogram<long> UploadBytes = Metrics.CreateHistogram<long>(
-        "nerdcraft.mesh.upload.bytes", "By", "Vertex positions, texture coordinates, colors and indices sent to the GPU; normals are not uploaded");
+        "nerdcraft.mesh.upload.bytes", "By", "Vertex positions, texture coordinates, light, colors and indices sent to the GPU; normals are not uploaded");
 
     private readonly Dictionary<int, Mesh> _meshes = [];
     private readonly Material _material = Raylib_cs.Raylib.LoadMaterialDefault();
@@ -81,6 +101,8 @@ public sealed unsafe class RaylibRenderer : IRenderer, IDisposable
     private readonly Texture2D _atlasTexture;
     private readonly int _fogParametersLocation = -1;
     private readonly int _fogColorLocation;
+    private readonly int _daylightLocation;
+    private readonly Vector3[] _stars = CreateStars();
     private int _nextId;
     private bool _drawingTranslucent;
     private bool _mipmaps;
@@ -92,7 +114,7 @@ public sealed unsafe class RaylibRenderer : IRenderer, IDisposable
     /// names. Each such file is reported on standard error, and one message says so if the pack has no <c>textures</c> folder.
     /// The atlas has mipmaps averaged within each tile, down to one pixel per tile, so distant blocks do not pick up
     /// neighboring tiles; <see cref="Mipmaps"/> decides whether they are used.
-    /// Uses the default material shader if the terrain fog shader is unavailable. Must be called on the thread that owns the window,
+    /// Uses the default material shader, without fog or day and night lighting, if the terrain shader is unavailable. Must be called on the thread that owns the window,
     /// after the window is created.
     /// </summary>
     /// <param name="texturePackDirectory">The folder of the pack: the one that contains <c>textures</c>.</param>
@@ -153,18 +175,20 @@ public sealed unsafe class RaylibRenderer : IRenderer, IDisposable
         {
             int parametersLocation = Raylib_cs.Raylib.GetShaderLocation(shader, "fogParameters");
             int colorLocation = Raylib_cs.Raylib.GetShaderLocation(shader, "fogColor");
-            if (parametersLocation >= 0 && colorLocation >= 0)
+            int daylightLocation = Raylib_cs.Raylib.GetShaderLocation(shader, "daylight");
+            if (parametersLocation >= 0 && colorLocation >= 0 && daylightLocation >= 0)
             {
                 _material.Shader = shader;
                 _fogParametersLocation = parametersLocation;
                 _fogColorLocation = colorLocation;
+                _daylightLocation = daylightLocation;
                 return;
             }
 
             Raylib_cs.Raylib.UnloadShader(shader);
         }
 
-        Console.Error.WriteLine("Terrain fog shader unavailable. Drawing without distance fog.");
+        Console.Error.WriteLine("Terrain shader unavailable. Drawing without distance fog or day and night lighting.");
     }
 
     /// <summary>
@@ -194,7 +218,8 @@ public sealed unsafe class RaylibRenderer : IRenderer, IDisposable
     /// <inheritdoc/>
     /// <remarks>
     /// Retains only the index data on the CPU after upload; the vertex data lives on the GPU. Texture coordinates address the atlas
-    /// of <see cref="BlockPalette.Atlas"/>; vertex colors tint the texture. Normals are not uploaded:
+    /// of <see cref="BlockPalette.Atlas"/>; vertex colors tint the texture. Light levels are uploaded as the second texture
+    /// coordinates, scaled to 0..1. Normals are not uploaded:
     /// the terrain shader does not read them, so they would only cost video memory and upload time.
     /// </remarks>
     public MeshHandle UploadMesh(MeshData data)
@@ -205,6 +230,7 @@ public sealed unsafe class RaylibRenderer : IRenderer, IDisposable
         mesh.Vertices = CopyToRaylibMemory(data.Positions);
         mesh.TexCoords = CopyToRaylibMemory(data.TexCoords);
         mesh.Colors = CopyToRaylibMemory(data.Colors);
+        mesh.TexCoords2 = CopyLightToRaylibMemory(data.Light);
         mesh.Indices = CopyToRaylibMemory(data.Indices);
 
         Raylib_cs.Raylib.UploadMesh(ref mesh, false);
@@ -214,13 +240,15 @@ public sealed unsafe class RaylibRenderer : IRenderer, IDisposable
         Raylib_cs.Raylib.MemFree(mesh.Vertices);
         Raylib_cs.Raylib.MemFree(mesh.TexCoords);
         Raylib_cs.Raylib.MemFree(mesh.Colors);
+        Raylib_cs.Raylib.MemFree(mesh.TexCoords2);
         mesh.Vertices = null;
         mesh.TexCoords = null;
         mesh.Colors = null;
+        mesh.TexCoords2 = null;
 
         int id = ++_nextId;
         _meshes[id] = mesh;
-        UploadBytes.Record(((long)data.VertexCount * ((5 * sizeof(float)) + 4)) + ((long)data.IndexCount * sizeof(ushort)));
+        UploadBytes.Record(((long)data.VertexCount * ((7 * sizeof(float)) + 4)) + ((long)data.IndexCount * sizeof(ushort)));
         return new MeshHandle(id);
     }
 
@@ -234,8 +262,9 @@ public sealed unsafe class RaylibRenderer : IRenderer, IDisposable
     }
 
     /// <inheritdoc/>
-    public void BeginFrame(CameraView camera, NerdcraftColor clearColor, DistanceFog fog)
+    public void BeginFrame(CameraView camera, SkyView sky, DistanceFog fog)
     {
+        NerdcraftColor clearColor = sky.SkyColor;
         Rlgl.SetClipPlanes(camera.NearPlane, camera.FarPlane);
         Raylib_cs.Raylib.BeginDrawing();
         Raylib_cs.Raylib.ClearBackground(new Color(clearColor.R, clearColor.G, clearColor.B, clearColor.A));
@@ -248,7 +277,86 @@ public sealed unsafe class RaylibRenderer : IRenderer, IDisposable
             Vector3 fogColor = new Vector3(clearColor.R, clearColor.G, clearColor.B) / 255f;
             Raylib_cs.Raylib.SetShaderValue(_material.Shader, _fogParametersLocation, fogParameters, ShaderUniformDataType.Vec4);
             Raylib_cs.Raylib.SetShaderValue(_material.Shader, _fogColorLocation, fogColor, ShaderUniformDataType.Vec3);
+            Raylib_cs.Raylib.SetShaderValue(_material.Shader, _daylightLocation, sky.Daylight, ShaderUniformDataType.Float);
         }
+
+        DrawSky(camera, sky);
+    }
+
+    // Drawn around the camera without writing depth, before any world mesh, so everything in the world covers it.
+    private void DrawSky(CameraView camera, SkyView sky)
+    {
+        float distance = camera.FarPlane * SkyDistanceFraction;
+        Vector3 sun = sky.SunDirection;
+        // The axis the sky turns about: the sun moves in the X/Y plane.
+        Vector3 axis = Vector3.UnitZ;
+        Matrix4x4 turn = Matrix4x4.CreateRotationZ(MathF.Atan2(sun.Y, sun.X));
+
+        Rlgl.DrawRenderBatchActive();
+        Rlgl.DisableDepthMask();
+        Rlgl.DisableBackfaceCulling();
+        Rlgl.Begin(DrawMode.Quads);
+
+        byte starAlpha = (byte)MathF.Round(sky.StarOpacity * 255f);
+        if (starAlpha > 0)
+        {
+            foreach (Vector3 star in _stars)
+            {
+                Vector3 direction = Vector3.Transform(star, turn);
+                if (direction.Y >= SkyCutoffHeight)
+                {
+                    Vector3 side = Vector3.Normalize(Vector3.Cross(direction, MathF.Abs(direction.Y) < 0.99f ? Vector3.UnitY : Vector3.UnitX));
+                    EmitSkySquare(camera.Position, direction, side, distance, StarHalfSize, new Color((byte)255, (byte)255, (byte)255, starAlpha));
+                }
+            }
+        }
+
+        // The sun's square keeps one edge along the axis, which is always at right angles to it and to the moon.
+        if (sun.Y >= SkyCutoffHeight)
+        {
+            EmitSkySquare(camera.Position, sun, axis, distance, SunHalfSize, new Color(255, 244, 180, 255));
+        }
+
+        if (-sun.Y >= SkyCutoffHeight)
+        {
+            EmitSkySquare(camera.Position, -sun, axis, distance, MoonHalfSize, new Color(210, 215, 225, 255));
+        }
+
+        Rlgl.End();
+        Rlgl.DrawRenderBatchActive();
+        Rlgl.EnableBackfaceCulling();
+        Rlgl.EnableDepthMask();
+    }
+
+    // A square facing the eye, centered in the unit direction; side is a unit vector at right angles to it.
+    private static void EmitSkySquare(Vector3 eye, Vector3 direction, Vector3 side, float distance, float halfSize, Color color)
+    {
+        Vector3 center = eye + (direction * distance);
+        Vector3 u = side * (halfSize * distance);
+        Vector3 v = Vector3.Cross(direction, side) * (halfSize * distance);
+        Rlgl.Color4ub(color.R, color.G, color.B, color.A);
+        EmitVertex(center - u - v);
+        EmitVertex(center + u - v);
+        EmitVertex(center + u + v);
+        EmitVertex(center - u + v);
+    }
+
+    private static void EmitVertex(Vector3 position) => Rlgl.Vertex3f(position.X, position.Y, position.Z);
+
+    // Points spread evenly over the unit sphere. Seeded, so the sky is the same at every launch.
+    private static Vector3[] CreateStars()
+    {
+        Random random = new(StarSeed);
+        Vector3[] stars = new Vector3[StarCount];
+        for (int i = 0; i < stars.Length; i++)
+        {
+            float z = (random.NextSingle() * 2f) - 1f;
+            float around = random.NextSingle() * MathF.Tau;
+            float radius = MathF.Sqrt(1f - (z * z));
+            stars[i] = new Vector3(radius * MathF.Cos(around), radius * MathF.Sin(around), z);
+        }
+
+        return stars;
     }
 
     /// <inheritdoc/>
@@ -536,6 +644,17 @@ public sealed unsafe class RaylibRenderer : IRenderer, IDisposable
         Raylib_cs.Raylib.MemFree(atlas.Data);
         atlas.Data = data;
         atlas.Mipmaps = MipLevels;
+    }
+
+    private static float* CopyLightToRaylibMemory(ReadOnlySpan<byte> light)
+    {
+        float* destination = (float*)Raylib_cs.Raylib.MemAlloc((uint)(light.Length * sizeof(float)));
+        for (int i = 0; i < light.Length; i++)
+        {
+            destination[i] = light[i] / (float)MeshData.MaxLightLevel;
+        }
+
+        return destination;
     }
 
     // Raylib frees mesh memory with its own allocator, so buffers must come from it.
