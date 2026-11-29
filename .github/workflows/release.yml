@@ -1,0 +1,195 @@
+name: Release
+
+# Pushing a vX.Y.Z tag publishes a GitHub Release. A tag with a suffix, such as vX.Y.Z-rc.1, makes a prerelease.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # Each platform builds on its own OS: publishing the Windows exe elsewhere leaves out its version details.
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            rid: linux-x64
+          - os: windows-latest
+            rid: win-x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      # Fails when the tag was pushed without bumping <Version> to match it.
+      - name: Check the tag matches the version
+        shell: bash
+        run: |
+          version="$(dotnet msbuild src/Nerdcraft.Desktop -getProperty:Version)"
+          tag="${GITHUB_REF_NAME#v}"
+          if [ "${tag%%-*}" != "$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match <Version> $version in Directory.Build.props."
+            exit 1
+          fi
+          echo "VERSION=$tag" >> "$GITHUB_ENV"
+          echo "NAME=Nerdcraft-$tag-${{ matrix.rid }}" >> "$GITHUB_ENV"
+
+      - name: Test
+        if: runner.os == 'Linux'
+        run: dotnet test --solution Nerdcraft.slnx
+
+      # A plain folder on purpose: single-file bundles and exe packers are more likely to trip antivirus heuristics.
+      - name: Publish
+        shell: bash
+        run: |
+          # Passing the tag's version makes a prerelease show its suffix in the game and the executable's details.
+          dotnet publish src/Nerdcraft.Desktop -c Release -r ${{ matrix.rid }} -p:Version="$VERSION" -o "out/$NAME"
+
+      # The .NET notices come from the runtime package that was published, so they match its version.
+      - name: Add licenses
+        shell: bash
+        run: |
+          cp -R LICENSE LICENSE-CC-BY-SA-4.0.txt THIRD-PARTY-NOTICES.md licenses "out/$NAME/"
+          runtime="$(jq -r '.libraries | keys[] | select(startswith("runtimepack.Microsoft.NETCore.App.Runtime.")) | split("/")[1]' "out/$NAME/Nerdcraft.deps.json" | tr -d '\r')"
+          pack="${NUGET_PACKAGES:-$HOME/.nuget/packages}/microsoft.netcore.app.runtime.${{ matrix.rid }}/$runtime"
+          mkdir "out/$NAME/licenses/dotnet"
+          cp "$pack/LICENSE.TXT" "$pack/THIRD-PARTY-NOTICES.TXT" "out/$NAME/licenses/dotnet/"
+
+      # tar keeps the executable bit.
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        run: tar -czf "$NAME.tar.gz" -C out "$NAME"
+
+      # Both tools are pinned by version and checksum. --runtime-file stops appimagetool downloading the latest runtime.
+      # The runtime becomes part of the AppImage, so keep its entry in THIRD-PARTY-NOTICES.md current.
+      - name: Package (Linux AppImage)
+        if: runner.os == 'Linux'
+        env:
+          APPIMAGETOOL_URL: https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+          APPIMAGETOOL_SHA256: ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
+          RUNTIME_URL: https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
+          RUNTIME_SHA256: 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
+        run: |
+          tools="$RUNNER_TEMP/appimage-tools"
+          mkdir "$tools"
+          curl -sSfL --retry 3 -o "$tools/appimagetool" "$APPIMAGETOOL_URL"
+          curl -sSfL --retry 3 -o "$tools/runtime" "$RUNTIME_URL"
+          printf '%s  %s\n' "$APPIMAGETOOL_SHA256" "$tools/appimagetool" "$RUNTIME_SHA256" "$tools/runtime" | sha256sum -c -
+          chmod +x "$tools/appimagetool"
+
+          appdir="$RUNNER_TEMP/Nerdcraft.AppDir"
+          mkdir -p "$appdir/usr/lib/nerdcraft"
+          cp -a "out/$NAME/." "$appdir/usr/lib/nerdcraft/"
+          cp packaging/linux/AppRun packaging/linux/nerdcraft.desktop packaging/linux/nerdcraft.png "$appdir/"
+
+          # The runner can't mount AppImages, so appimagetool, itself an AppImage, unpacks to run.
+          APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64 "$tools/appimagetool" --runtime-file "$tools/runtime" "$appdir" "$NAME.AppImage"
+
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Compress-Archive -Path "out/$env:NAME" -DestinationPath "$env:NAME.zip"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.rid }}
+          path: |
+            Nerdcraft-*.AppImage
+            Nerdcraft-*.tar.gz
+            Nerdcraft-*.zip
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      # The AppImage runtime statically links libfuse (LGPL-2.1), so each release offers its source next to the AppImage,
+      # with the runtime's source, libfuse patch and build scripts. Update these with the runtime pinned above.
+      - name: Add the AppImage runtime's source
+        env:
+          LIBFUSE_URL: https://github.com/libfuse/libfuse/releases/download/fuse-3.15.0/fuse-3.15.0.tar.xz
+          LIBFUSE_SHA256: 70589cfd5e1cff7ccd6ac91c86c01be340b227285c5e200baa284e401eea2ca0
+          RUNTIME_TAG: "20251108"
+          RUNTIME_COMMIT: dd6cebedcbddde9c82f89b011e8e1d40b6e43868
+        run: |
+          libfuse="dist/AppImage-runtime-libfuse-3.15.0-source.tar.xz"
+          curl -sSfL --retry 3 -o "$libfuse" "$LIBFUSE_URL"
+          printf '%s  %s\n' "$LIBFUSE_SHA256" "$libfuse" | sha256sum -c -
+
+          runtime="$RUNNER_TEMP/type2-runtime"
+          git clone -q --depth 1 --branch "$RUNTIME_TAG" https://github.com/AppImage/type2-runtime.git "$runtime"
+          test "$(git -C "$runtime" rev-parse HEAD)" = "$RUNTIME_COMMIT"
+          git -C "$runtime" archive --format=tar.gz --prefix="type2-runtime-$RUNTIME_TAG/" HEAD > "dist/AppImage-runtime-$RUNTIME_TAG-source.tar.gz"
+
+      - name: Write checksums
+        working-directory: dist
+        run: |
+          sha256sum * > ../SHA256SUMS.txt
+          mv ../SHA256SUMS.txt .
+
+      # A final release must have its own changelog section. A prerelease without one, or of a version that is already
+      # released, shows [Unreleased].
+      - name: Write the release notes
+        run: |
+          section() {
+            awk -v heading="## [$1]" '
+              index($0, heading) == 1 { found = 1; next }
+              found && (/^## \[/ || /^\[[^]]+\]: /) { exit }
+              found { print }
+            ' CHANGELOG.md
+          }
+          has_text() { grep -q '[^[:space:]]' "$1"; }
+
+          tag="${GITHUB_REF_NAME#v}"
+          version="${tag%%-*}"
+          section "$version" > notes.md
+          if [[ "$tag" == *-* ]]; then
+            released="$(git ls-remote --tags origin "refs/tags/v$version")"
+            if [ -n "$released" ] || ! has_text notes.md; then
+              section Unreleased > notes.md
+            fi
+          elif ! has_text notes.md; then
+            echo "::error::CHANGELOG.md has nothing under ## [$version]."
+            exit 1
+          fi
+
+      # Attestations on private repos need GitHub Enterprise Cloud.
+      - uses: actions/attest-build-provenance@v4
+        if: ${{ !github.event.repository.private }}
+        with:
+          subject-path: dist/Nerdcraft-*
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          options=(--verify-tag --title "Nerdcraft $tag")
+          if grep -q '[^[:space:]]' notes.md; then
+            options+=(--notes-file notes.md)
+          else
+            options+=(--generate-notes)
+          fi
+          if [[ "$tag" == *-* ]]; then
+            options+=(--prerelease)
+          fi
+
+          gh release create "$GITHUB_REF_NAME" dist/* "${options[@]}"

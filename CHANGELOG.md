@@ -10,6 +10,7 @@ contain breaking changes.
 
 ### Added
 
+- Releases come with ready-to-run downloads for 64-bit Linux (an AppImage or a `.tar.gz`) and Windows, with SHA-256 checksums, and a GitHub build attestation for releases made while the repository is public. .NET does not need to be installed; the README lists what Linux still needs.
 - A day and night cycle. A full day takes 20 minutes of play. The sun and moon cross the sky, stars come out at night, the sky turns orange at sunrise and sunset, and the terrain darkens at night. Time stands still while the game is paused, and each world remembers its time of day. Caves are not yet darker than open ground.
 - `WorldTime` (Domain), `SkyView` and the `IWorldClockStore` port (Application), implemented by `SqliteWorld.Clock`. `NerdcraftGame` and `NerdcraftGame.Create` take an optional clock store. `IRenderer.BeginFrame` now takes a `SkyView` in place of the clear color, and `MeshData` carries skylight and block light per vertex (`Light`), so `MeshData.CopyFrom` takes them too.
 - A title screen. The world selection screen has the game's name, a pulsing quote picked at each launch, the version in a corner, and a landscape made by the game's own terrain generator, slowly circled by the camera. World names too long for their column, and text too wide for a button or text field, are shrunk to fit.

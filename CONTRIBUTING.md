@@ -37,7 +37,14 @@ Added, Changed, Fixed or Removed. Skip internal refactors, test-only changes and
 change behavior.
 
 To release, a maintainer moves `[Unreleased]` into a dated version section, bumps `<Version>`, updates the
-compare links, merges, then tags the merge commit with `git tag vX.Y.Z && git push --tags`.
+compare links, merges, then tags the merge commit with `git tag vX.Y.Z && git push origin vX.Y.Z`. Push only that tag:
+`git push --tags` would also publish a release for any other local `v*` tag that has the workflow.
+
+Pushing the tag runs [the release workflow](.github/workflows/release.yml), which tests the code, builds the Linux
+(AppImage and tarball) and Windows downloads, and publishes a GitHub Release with that version's changelog section as its notes. The tag must match
+`<Version>`, and the release fails if the section is missing or empty. A suffix such as `vX.Y.Z-rc.1` makes a prerelease,
+which shows `[Unreleased]` instead if its version has no section yet or is already released. When a dependency or the
+AppImage runtime changes, update [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) and [licenses](licenses).
 
 ## License
 

@@ -7,6 +7,45 @@ A voxel sandbox game written in C# on .NET 10.
 **Status:** early prototype, still in the planning stage. Terrain generates and streams around a fly
 camera; not much else exists yet, and everything is likely to change.
 
+## Download
+
+Each [release](https://github.com/jt-simon/Nerdcraft/releases) made by the release workflow has builds for 64-bit Linux
+(`.AppImage` or `.tar.gz`) and Windows (`.zip`) that run without installing .NET. The `AppImage-runtime-*-source` files
+are source code the AppImage's license requires; you do not need them to play.
+
+The Linux builds still use these from your system:
+
+- x86-64 with glibc 2.38 or newer (for example Ubuntu 24.04, Fedora 39 or Debian 13)
+- the C++ runtime (`libstdc++` and `libgcc`)
+- ICU (`libicu`)
+- X11 libraries (`libX11`, `libXcursor`, `libXi`, `libXinerama` and `libXrandr`), with XWayland on a Wayland desktop
+- graphics drivers with OpenGL 3.3
+
+On Linux, the AppImage is a single file: make it executable, then run it.
+
+```bash
+chmod +x Nerdcraft-*.AppImage
+./Nerdcraft-*.AppImage
+```
+
+Running it directly needs FUSE (`libfuse2` is not required). If it reports a FUSE error, run it with
+`--appimage-extract-and-run`, or use the `.tar.gz`: extract the whole folder and run `./Nerdcraft`. On Windows, extract
+the whole folder and run `Nerdcraft.exe`.
+
+The Windows build is not code signed, so Windows may say **Windows protected your PC** the first time you run it. Choose
+**More info**, then **Run anyway**. You can instead unblock the download before extracting it: right-click the zip, choose
+**Properties**, tick **Unblock** and select **OK**.
+
+To check a download first, compare its SHA-256 hash with its line in the release's `SHA256SUMS.txt`
+(`sha256sum <file>` on Linux, `Get-FileHash <file>` in PowerShell). Releases made while this repository is public also
+have a build attestation for each game download. With the [GitHub CLI](https://cli.github.com) you can use it to confirm
+that this repository's release workflow built the file:
+
+```bash
+gh attestation verify <file> --repo jt-simon/Nerdcraft \
+  --signer-workflow jt-simon/Nerdcraft/.github/workflows/release.yml
+```
+
 ## Run
 
 Requires the [.NET 10 SDK](https://dotnet.microsoft.com/download).

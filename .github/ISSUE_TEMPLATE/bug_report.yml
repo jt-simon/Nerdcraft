@@ -20,8 +20,27 @@ body:
     attributes:
       label: Steps to reproduce
       placeholder: |
-        1. Run `dotnet run --project src/Nerdcraft.Desktop`
+        1. Start Nerdcraft and play a world
         2. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Nerdcraft version
+      description: Shown in a corner of the world selection screen. If you built from source, add the commit.
+      placeholder: v0.2.0
+    validations:
+      required: true
+  - type: dropdown
+    id: download
+    attributes:
+      label: How did you get the game?
+      options:
+        - Linux AppImage
+        - Linux .tar.gz
+        - Windows .zip
+        - Built from source
     validations:
       required: true
   - type: input
@@ -40,9 +59,7 @@ body:
     id: dotnet
     attributes:
       label: ".NET SDK version"
-      description: Output of `dotnet --version`
-    validations:
-      required: true
+      description: Only if you built from source. Output of `dotnet --version`.
   - type: textarea
     id: logs
     attributes:
