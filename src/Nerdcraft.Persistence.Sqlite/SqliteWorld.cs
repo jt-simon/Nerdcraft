@@ -10,15 +10,15 @@ using Nerdcraft.Domain.World;
 namespace Nerdcraft.Persistence.Sqlite;
 
 /// <summary>
-/// A world saved in a directory: <c>world.db</c> (a SQLite database in WAL mode that holds the world's settings and its compressed
-/// chunks), <c>backups/</c> (daily copies, newest three kept) and <c>session.lock</c> (held while the world is open, so only one
+/// A world saved in a directory: <c>world.db</c> (a SQLite database in WAL mode that holds the world's settings, its compressed
+/// chunks and its players), <c>backups/</c> (daily copies, newest three kept) and <c>session.lock</c> (held while the world is open, so only one
 /// process writes it). Upkeep runs automatically: an integrity check after an unclean shutdown, a daily backup, and trimming of the
 /// write-ahead log and free pages.
 /// </summary>
 public sealed class SqliteWorld : IAsyncDisposable
 {
     private const int ApplicationId = 0x4E524346; // 'NRCF'
-    private const int SchemaVersion = 1;
+    private const int SchemaVersion = 2; // Version 2 added the players table.
     private const string GeneratorName = "heightmap";
     private const int GeneratorVersion = 1;
     private const string DatabaseFile = "world.db";
@@ -65,7 +65,7 @@ public sealed class SqliteWorld : IAsyncDisposable
 
     /// <summary>
     /// Opens the world in <paramref name="directory"/>, creating it from <paramref name="seed"/> and <paramref name="bounds"/> when
-    /// there is none. Runs the integrity check when the last session did not end cleanly, which can take a moment on a large world.
+    /// there is none. A world in an older format is upgraded in place, after which older versions of the game refuse it. Runs the integrity check when the last session did not end cleanly, which can take a moment on a large world.
     /// The blocking work runs on a pool thread. Cancellation is checked between steps, not inside one.
     /// </summary>
     /// <param name="directory">The world's directory; created if missing.</param>
@@ -75,7 +75,7 @@ public sealed class SqliteWorld : IAsyncDisposable
     /// <param name="cancellationToken">Abandons the open; the world is left closed and unlocked.</param>
     /// <exception cref="IOException">Another process has the world open.</exception>
     /// <exception cref="UnauthorizedAccessException">The directory or its files cannot be accessed.</exception>
-    /// <exception cref="InvalidDataException">The directory holds a database that is not a Nerdcraft world or cannot be read, is from a newer version, or is corrupt.</exception>
+    /// <exception cref="InvalidDataException">The directory holds a database that is not a Nerdcraft world or cannot be read, is from a newer version, or is corrupt, including a saved player that cannot be read.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
     public static Task<SqliteWorld> OpenAsync(
         string directory, int seed, WorldBounds bounds, TimeProvider? timeProvider = null, CancellationToken cancellationToken = default)
@@ -134,13 +134,22 @@ public sealed class SqliteWorld : IAsyncDisposable
             }
             else
             {
-                CheckVersion(writer);
+                long version = CheckVersion(writer);
                 cancellationToken.ThrowIfCancellationRequested();
                 if (WorldMeta.Get(writer, WorldMeta.CleanShutdown) != "1")
                 {
                     SqliteMaintenance.VerifyIntegrity(writer, backupDirectory);
                     cancellationToken.ThrowIfCancellationRequested();
                 }
+
+                if (version < SchemaVersion)
+                {
+                    Upgrade(writer);
+                }
+
+                // Before any backup: backups of a world that cannot be played would push the good ones out.
+                VerifyPlayers(writer, backupDirectory);
+                cancellationToken.ThrowIfCancellationRequested();
 
                 seed = int.Parse(Required(writer, WorldMeta.Seed), CultureInfo.InvariantCulture);
                 bounds = new WorldBounds(
@@ -172,6 +181,13 @@ public sealed class SqliteWorld : IAsyncDisposable
 
     /// <summary>The chunk store of one dimension. Only dimension 0 is used so far. Valid until this world is disposed.</summary>
     public IChunkStore Chunks(byte dimension) => _store.ForDimension(dimension);
+
+    /// <summary>
+    /// The players of this world; they are stored in its database, so no other world sees them. Valid until this world is disposed.
+    /// Once this store has loaded or saved a player, chunk edits are written only together with the next player save, or on dispose,
+    /// so save a player after saving edited chunks. See <see cref="IPlayerStore.Save"/>.
+    /// </summary>
+    public IPlayerStore Players => _store.Players;
 
     /// <summary>
     /// Commits every queued save, stops the writer, gives a running backup up to two seconds to finish (then abandons it), empties the write-ahead log, marks the shutdown clean (unless a read failed, so the next open checks the file) and
@@ -258,14 +274,55 @@ public sealed class SqliteWorld : IAsyncDisposable
         return true;
     }
 
-    private static void CheckVersion(SqliteConnection connection)
+    private static long CheckVersion(SqliteConnection connection)
     {
         long version = Scalar(connection, "PRAGMA user_version");
         if (version > SchemaVersion)
         {
             throw new InvalidDataException($"The world was saved by a newer version of Nerdcraft (format {version}; this version reads up to {SchemaVersion}).");
         }
+
+        return version;
     }
+
+    private static void VerifyPlayers(SqliteConnection connection, string backupDirectory)
+    {
+        using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = "SELECT id, data FROM players";
+        using SqliteDataReader reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            string id = reader.GetString(0);
+            try
+            {
+                if (PlayerCodec.Blob(reader.GetValue(1)) is { } data)
+                {
+                    PlayerCodec.Decode(data);
+                }
+            }
+            catch (InvalidDataException exception)
+            {
+                string? newest = SqliteMaintenance.NewestBackup(backupDirectory);
+                throw new InvalidDataException(
+                    $"The saved player '{id}' is unreadable: {exception.Message} "
+                    + (newest is null ? "There is no backup." : $"The newest backup is {newest}."),
+                    exception);
+            }
+        }
+    }
+
+    // All in one transaction, so an interrupted upgrade leaves the old format, to be upgraded on the next open.
+    private static void Upgrade(SqliteConnection connection)
+    {
+        using SqliteTransaction transaction = connection.BeginTransaction();
+        CreatePlayersTable(connection);
+        Execute(connection, $"PRAGMA user_version = {SchemaVersion}");
+        transaction.Commit();
+    }
+
+    // A player's blob is small, which suits a WITHOUT ROWID table.
+    private static void CreatePlayersTable(SqliteConnection connection)
+        => Execute(connection, "CREATE TABLE IF NOT EXISTS players (id TEXT PRIMARY KEY, data BLOB NOT NULL) WITHOUT ROWID");
 
     private static void CreateSchema(SqliteConnection connection, int seed, WorldBounds bounds, DateTimeOffset now)
     {
@@ -278,6 +335,7 @@ public sealed class SqliteWorld : IAsyncDisposable
 
         // Chunk blobs are often larger than a WITHOUT ROWID table likes, so this is a rowid table whose integer key is the packed position.
         Execute(connection, "CREATE TABLE chunks (key INTEGER PRIMARY KEY, data BLOB NOT NULL)");
+        CreatePlayersTable(connection);
         WorldMeta.Set(connection, WorldMeta.Seed, seed.ToString(CultureInfo.InvariantCulture));
         WorldMeta.Set(connection, WorldMeta.MinY, bounds.MinY.ToString(CultureInfo.InvariantCulture));
         WorldMeta.Set(connection, WorldMeta.MaxY, bounds.MaxY.ToString(CultureInfo.InvariantCulture));

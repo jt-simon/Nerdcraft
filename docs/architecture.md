@@ -10,7 +10,7 @@ Dependencies point inward; project references enforce it.
 ```
 Nerdcraft.Desktop            composition root (the only place a renderer or a store meets the game)
   -> Nerdcraft.Rendering.Raylib   adapter: IRenderer + input + window for raylib
-  -> Nerdcraft.Persistence.Sqlite adapter: IChunkStore on a SQLite world file (the only project that uses SQLite or zstd)
+  -> Nerdcraft.Persistence.Sqlite adapter: IChunkStore and IPlayerStore on a SQLite world file (the only project that uses SQLite or zstd)
   -> Nerdcraft.Persistence.Json   adapter: ISettingsStore on a JSON settings file
   -> Nerdcraft.Application        use cases and ports
        -> Nerdcraft.Domain        blocks, chunks, world, terrain generation (no dependencies)
@@ -72,7 +72,7 @@ eye position (reach) and the boxes of entities a new block must not overlap. It 
 returns a `BlockActionResult`, so a refusal carries its reason. Rules: bedrock, air and water cannot be broken; a block may
 replace air or water; it needs a solid neighbor; it cannot overlap an entity.
 
-`Inventory` (a 9-slot hotbar, stacks of 64) is per-player Domain state. `BlockInteractor` in Application owns the local
+`Inventory` (a 9-slot hotbar, stacks of 64) is per-player Domain state, saved with the player (see Persistence). `BlockInteractor` in Application owns the local
 player's inventory, reads `InputState`, builds the action from `LocalPlayer.Target()` and applies it; sending the action to a
 server instead would change only that spot. The hotbar is laid out by `Hud.Layout` (like `PauseMenu`) and a renderer draws the
 `HudView` it is handed. `VoxelWorld.SetBlock` marks the chunk and its neighbors dirty, so `ChunkStreamer` remeshes them, and
@@ -141,6 +141,29 @@ for fresh terrain. `Nerdcraft.Persistence.Sqlite` implements it; `SqliteWorld.Op
 host passes `world.Chunks(0)` (dimension 0) to `NerdcraftGame.Create`. A server host would wire the same pipeline and store, and
 clients would never open the file.
 
+`IPlayerStore` is the port for players: `Load` and `Save` a `SavedPlayer` (dimension, position, look, flight, noclip and
+hotbar) by id. The same adapter implements it (`world.Players`), so players live in their world's database and are never
+shared between worlds. It is separate from `IChunkStore` because a world has one set of players across all its dimensions. The
+single-player game uses the id `NerdcraftGame.LocalPlayerId`; a server would use one id per account.
+
+- **Restore and save.** `NerdcraftGame` loads its player once, while it is constructed (`Create` does so before starting the
+  workers), and applies flight and noclip only as far as `PlayerAbilities` allow. An unreadable player stops startup instead of
+  being replaced by a new one. It saves the player after the chunks, at each autosave and on dispose, and skips a player that has
+  not changed since the game last saved it.
+- **Committed together.** A hotbar and the blocks it came from must not disagree after a crash. Player saves go through the
+  chunk writer's queue, and once the player store has loaded or saved a player the writer holds each chunk edit until a player
+  save follows it, then commits both in one transaction. Dispose commits whatever is held. The game therefore saves the player
+  after every chunk save, changed or not: at autosave, on dispose, and in the same `Update` when an edited chunk unloads
+  (`ChunkStreamer.ChunksSaved` tells it). Generated terrain is never held, so workers do not wait for a player. Every queued item
+  is written in order, since leaving out a superseded save could commit a player without its edits. Pending players and held
+  edits stay in their overlays, which reads check first.
+- **Recovery.** A saved player below the world who is not flying starts at spawn. Starting the game with `--respawn` does the
+  same for any saved player, keeping the hotbar; it is the way out when the saved spot keeps the game from running, for example
+  beside an unreadable chunk. Opening a world reads every player before starting a backup, and refuses the world, naming the
+  newest backup, if one is unreadable; otherwise backups of the broken world would push out the good ones.
+- **Format.** `PlayerCodec` writes a few dozen bytes: a format byte, then the fields, with each hotbar slot as a block id and a
+  count. A new field needs a new format number, not a schema change.
+
 - **Every generated chunk is stored.** `ChunkPipeline` reads a column from the store on its worker, generates only the rows
   that are missing and writes them with `SaveGeneratedAsync`, which never replaces a chunk that is already stored or waiting to be
   (a late worker cannot overwrite an edit). Stored worlds therefore stay as they were when terrain generation changes, and a
@@ -166,15 +189,17 @@ clients would never open the file.
   queue, gives a running backup 2 seconds to finish and then abandons it, empties the log and marks the shutdown clean).
 
 The world directory holds `world.db`, `backups/` and `session.lock`. The lock is held while the world is open, so a second
-process fails to open it instead of corrupting it. `world.db` has two tables:
+process fails to open it instead of corrupting it. `world.db` has three tables:
 
 - `world_meta`: seed, height range, generator name and version, creation and backup times, and a `clean_shutdown` flag, so a world
   reopens with its own seed and bounds. `PRAGMA application_id` marks the file and `user_version` is the schema version;
-  a file from a newer version, or one that is not a world, is refused untouched.
+  a file from a newer version, or one that is not a world, is refused untouched. An older schema is upgraded in one
+  transaction when the world is opened (version 2 added `players`), after which older versions of the game refuse it.
 - `chunks (key INTEGER PRIMARY KEY, data BLOB)`: a rowid table, not `WITHOUT ROWID`, because compressed chunks are often larger
   than the roughly 200 bytes a `WITHOUT ROWID` row suits. The key packs dimension (8 bits), X (22), Z (22) and Y (12) in that
   order (`ChunkKey`), so a whole column is one key range and `ReadColumn` is one range scan. Coordinates outside about
   +/-2 million chunks horizontally or +/-2048 chunks vertically throw.
+- `players (id TEXT PRIMARY KEY, data BLOB NOT NULL) WITHOUT ROWID`: one row per player.
 - Each blob (`ChunkCodec`) is a format byte, a compression byte and a palette of the block ids present, then a bit-packed index per
   block, compressed with zstd when that is smaller. A chunk of one block type is a few bytes.
 
@@ -186,8 +211,8 @@ Upkeep is automatic (`SqliteMaintenance`, on the writer or in the background, ti
   leftover). The newest three copies are kept, and the time is recorded only on success, so an abandoned one is retried next launch.
 - When the writer has been idle for 2 seconds, at most every 5 minutes, it moves the log into the database without blocking and
   returns a bounded number of free pages to the file system (`auto_vacuum = INCREMENTAL`).
-- On dispose it returns free pages, empties the log (`wal_checkpoint(TRUNCATE)`) and marks the shutdown clean, unless a column
-  read failed (unreadable blob or damaged page), in which case it stays unclean so the next open runs the integrity check. A read
+- On dispose it returns free pages, empties the log (`wal_checkpoint(TRUNCATE)`) and marks the shutdown clean, unless a column or
+  player read failed (unreadable blob or damaged page), in which case it stays unclean so the next open runs the integrity check. A read
   failure is never papered over by regenerating the chunk, since that would discard the player's edits; it is reported as an
   `InvalidDataException` (or `IOException` for other database errors) naming the chunk or column. `Program.cs` reports any
   failure of the game loop or of shutdown on the console and in `crash.log`, then still saves and closes the world.

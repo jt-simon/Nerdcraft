@@ -8,8 +8,12 @@ contain breaking changes.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-29
+
 ### Added
 
+- Your player is saved in the world: position, view direction, flight and noclip, the hotbar with its stacks, and the selected slot. It is saved every `GameSettings.AutosaveSeconds` and on quit, and restored on the next launch. Edited chunks and the player are committed together, including when a chunk unloads, so after a crash the blocks and your hotbar agree. Each world keeps its own player. A player saved below the world and not flying starts at spawn, and so does anyone who starts the game with `--respawn`, which keeps the hotbar. A world whose saved player is unreadable does not open; the message names the newest backup, and no new backup is made.
+- `IPlayerStore` (Application), the port for player storage, with `SavedPlayer`, and `SqliteWorld.Players`, its SQLite implementation. `NerdcraftGame.Create` and the constructor take an optional `IPlayerStore`; `NerdcraftGame.LocalPlayerId` is the id of the single-player game's player. `Inventory.SetSlot` (Domain) fills a hotbar slot. `NerdcraftGame.Create` and the constructor also take an optional `respawn` flag, and `ChunkStreamer.ChunksSaved` counts saved chunks.
 - `dotnet publish -c Release -r linux-x64` (or `win-x64`) on the Desktop project produces a self-contained ReadyToRun build that runs without .NET installed (not Native AOT).
 - A settings menu, opened with **Settings** in the pause menu, with a page for player settings and an Advanced page. Changes apply immediately (worker threads after a restart) and are saved when you leave the menu. If saving fails, the menu says so and the game carries on. A settings file the game could not fully use is copied to `settings.json.bak` before it is first replaced, and a linked settings file is updated without replacing the link.
 - An **Invert mouse Y** setting (`GameSettings.InvertMouseY`, off by default), and a **Reset page** button that returns the settings on the current menu page to their defaults.
@@ -23,7 +27,7 @@ contain breaking changes.
 - Textured blocks. Every block face is drawn with a 16 by 16 texture from the new default texture pack in `assets/texturepacks/default` (grass has its own top, side and bottom), and the hotbar shows the block's texture instead of a flat color. A texture pack is a folder of `textures/<name>.png`; a missing or unreadable file shows as magenta and is reported on standard error. Lighting and ambient occlusion are unchanged.
 - `TextureAtlas`, `UvRect`, `BlockPalette.GetTexture`, `BlockPalette.TextureNames` and `BlockPalette.Atlas` (Application): texture names and the atlas layout shared by the mesher and the renderer. `MeshData.TexCoords`; `MeshData.CopyFrom` takes texture coordinates.
 - Licensing: artwork, textures, documentation and other non-code text are licensed under Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0), see `LICENSE-CC-BY-SA-4.0.txt`. Code stays AGPL-3.0-or-later.
-- The world is saved. Every generated chunk and every edit is stored in a SQLite database (WAL mode, one compressed row per chunk, keyed by dimension, X, Z and Y), so edits survive chunk unloading and restarts, and the same terrain and edits come back on the next launch. It lives in `~/.local/share/Nerdcraft/worlds/default/world.db` on Linux (`%LOCALAPPDATA%` on Windows) and keeps the seed and height range it was created with. Edited chunks are saved every 5 seconds (`GameSettings.AutosaveSeconds`), when they unload and on quit; after a crash at most the last few seconds are lost. The player's position and hotbar are not saved yet.
+- The world is saved. Every generated chunk and every edit is stored in a SQLite database (WAL mode, one compressed row per chunk, keyed by dimension, X, Z and Y), so edits survive chunk unloading and restarts, and the same terrain and edits come back on the next launch. It lives in `~/.local/share/Nerdcraft/worlds/default/world.db` on Linux (`%LOCALAPPDATA%` on Windows) and keeps the seed and height range it was created with. Edited chunks are saved every 5 seconds (`GameSettings.AutosaveSeconds`), when they unload and on quit; after a crash at most the last few seconds are lost.
 - Automatic upkeep: a daily backup in `backups/` (newest three kept), an integrity check after an unclean shutdown, and trimming of the write-ahead log and free pages. A second copy of the game cannot open the same world.
 - Saving never slows the game down: edits are queued for a single writer, generated terrain waits for the disk when too much is queued (so memory stays bounded), a backup still running when you quit is abandoned after 2 seconds and retried next launch, and Ctrl+C in the terminal quits and saves like Esc > Quit does (or cancels the open if the world is still opening). If the game stops because of an error (for example an unreadable chunk), it prints a short message naming the problem, writes the details to `crash.log` in the world folder, saves what it can and exits with code 1. After a failed read the world is left marked unclean, so the next launch checks the database. New `Nerdcraft.Persistence` meter for the writer's queue depth, batch size and commit time.
 - `IChunkStore` (Application), the port for chunk storage, and `Nerdcraft.Persistence.Sqlite` (`SqliteWorld.OpenAsync`), its adapter. New packages: `Microsoft.Data.Sqlite` and `ZstdSharp.Port`.
@@ -70,6 +74,7 @@ contain breaking changes.
 
 ### Changed
 
+- World databases are now format 2, which adds a `players` table. A format 1 world is upgraded when opened and keeps its chunks; builds that only read format 1 refuse it afterwards.
 - Distant block textures should shimmer less while moving: the texture atlas now has mipmaps. Nearby blocks stay pixel-sharp.
 - `PauseMenuView` is replaced by `MenuView` (labels and buttons), and `MenuButton` gains `Enabled`. `IRenderer.EndFrame` takes a `MenuView?`; custom renderers must draw its labels and gray out disabled buttons. The pause menu has a new Settings button, so `PauseMenu.QuitIndex` moved.
 - `RaylibWindow` takes an optional `vsync` argument (default on).
@@ -116,5 +121,6 @@ contain breaking changes.
 - Continuous integration, CodeQL and Dependabot workflows.
 - README, architecture docs, contributing guide, security policy and agent instructions.
 
-[Unreleased]: https://github.com/jt-simon/Nerdcraft/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/jt-simon/Nerdcraft/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/jt-simon/Nerdcraft/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/jt-simon/Nerdcraft/releases/tag/v0.1.0

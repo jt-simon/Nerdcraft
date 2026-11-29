@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+using System.Numerics;
+
 using Microsoft.Data.Sqlite;
 
+using Nerdcraft.Application.Player;
+using Nerdcraft.Application.Ports;
 using Nerdcraft.Domain.Blocks;
+using Nerdcraft.Domain.Items;
 using Nerdcraft.Domain.World;
 using Nerdcraft.Persistence.Sqlite.Tests.Support;
 
@@ -48,6 +53,160 @@ public sealed class SqliteWorldTests : IDisposable
 
         await first.DisposeAsync();
         await using SqliteWorld second = await OpenWorldAsync(_directory.Path, 1, Bounds);
+    }
+
+    [Fact]
+    public async Task Players_SavedThenWorldReopened_LoadReturnsTheLatestSave()
+    {
+        SqliteWorld world = await OpenWorldAsync(_directory.Path, 1, Bounds);
+        world.Players.Save("local", SamplePlayer() with { SelectedSlot = 0 });
+        world.Players.Save("local", SamplePlayer());
+        await world.DisposeAsync();
+
+        await using SqliteWorld reopened = await OpenWorldAsync(_directory.Path, 1, Bounds);
+
+        Assert.Equal(SamplePlayer(), reopened.Players.Load("local"));
+        Assert.Null(reopened.Players.Load("someone else"));
+    }
+
+    [Fact]
+    public async Task Load_RightAfterSave_ReturnsTheLatestSave()
+    {
+        await using SqliteWorld world = await OpenWorldAsync(_directory.Path, 1, Bounds);
+
+        // No wait for the writer, so most of these loads are answered before the save is committed.
+        for (int i = 0; i < 100; i++)
+        {
+            SavedPlayer player = SamplePlayer() with { YawDegrees = i };
+            world.Players.Save("local", player);
+
+            Assert.Equal(player, world.Players.Load("local"));
+        }
+    }
+
+    [Theory]
+    [InlineData("x'0100'")]
+    [InlineData("'text'")] // A BLOB column accepts text too.
+    public async Task Load_CorruptPlayerRow_ThrowsInvalidDataAndLeavesShutdownUnclean(string stored)
+    {
+        SqliteWorld created = await OpenWorldAsync(_directory.Path, 1, Bounds);
+        created.Players.Save("local", SamplePlayer());
+        await created.DisposeAsync();
+        SqliteWorld world = await OpenWorldAsync(_directory.Path, 1, Bounds);
+        Execute($"UPDATE players SET data = {stored}"); // While open: opening would already reject the row.
+
+        InvalidDataException exception = Assert.Throws<InvalidDataException>(() => world.Players.Load("local"));
+        await world.DisposeAsync();
+
+        Assert.Contains("'local'", exception.Message);
+        Assert.Equal("0", Scalar("SELECT value FROM world_meta WHERE key = 'clean_shutdown'"));
+    }
+
+    [Fact]
+    public async Task Open_UnreadablePlayer_ThrowsNamingTheNewestBackupAndWritesNoBackup()
+    {
+        FakeClock clock = new(new DateTimeOffset(2026, 1, 1, 12, 0, 0, TimeSpan.Zero));
+        SqliteWorld world = await OpenWorldAsync(_directory.Path, 1, Bounds, clock);
+        world.Players.Save("local", SamplePlayer());
+        await world.DisposeAsync();
+        clock.Advance(TimeSpan.FromHours(25));
+        await (await OpenWorldAsync(_directory.Path, 1, Bounds, clock)).DisposeAsync();
+        string backups = Path.Combine(_directory.Path, "backups");
+        string good = Assert.Single(Directory.GetFiles(backups));
+        Execute("UPDATE players SET data = x'0100'");
+        clock.Advance(TimeSpan.FromHours(25));
+
+        InvalidDataException exception = await Assert.ThrowsAsync<InvalidDataException>(
+            () => OpenWorldAsync(_directory.Path, 1, Bounds, clock));
+
+        Assert.Contains("'local'", exception.Message);
+        Assert.Contains(good, exception.Message);
+        Assert.Equal(good, Assert.Single(Directory.GetFiles(backups)));
+    }
+
+    [Fact]
+    public async Task Save_Player_CommitsEarlierEditsWithItAndHoldsLaterOnes()
+    {
+        await using SqliteWorld world = await OpenWorldAsync(_directory.Path, 1, Bounds);
+        IChunkStore chunks = world.Chunks(0);
+        BlockId[] stone = Enumerable.Repeat(BlockTypes.Stone, Chunk.Volume).ToArray();
+        chunks.Save(new ChunkPosition(1, 0, 0), stone);
+        world.Players.Save("local", SamplePlayer());
+        chunks.Save(new ChunkPosition(2, 0, 0), stone);
+
+        await WaitUntilAsync(() => Scalar("SELECT count(*) FROM players") == "1");
+
+        // Only the first edit: the second waits for a player save that never comes, yet reads still see it.
+        Assert.Equal("1", Scalar("SELECT count(*) FROM chunks"));
+        BlockId[] blocks = new BlockId[Chunk.Volume];
+        bool[] found = new bool[1];
+        chunks.ReadColumn(2, 0, 0, 0, blocks, found, TestContext.Current.CancellationToken);
+        Assert.True(found[0]);
+    }
+
+    [Fact]
+    public async Task Save_ChunkAndPlayerSavedAgain_CommitsEachPlayerWithItsEdits()
+    {
+        SqliteWorld world = await OpenWorldAsync(_directory.Path, 1, Bounds);
+        BlockId[] blocks = Enumerable.Repeat(BlockTypes.Stone, Chunk.Volume).ToArray();
+        world.Players.Load("local");
+
+        // Another connection holds the write lock, so everything below is still queued when the writer gets to it.
+        using (SqliteConnection blocker = new(new SqliteConnectionStringBuilder { DataSource = DatabasePath, Pooling = false }.ToString()))
+        {
+            blocker.Open();
+            using SqliteTransaction held = blocker.BeginTransaction(deferred: false);
+            world.Chunks(0).Save(new ChunkPosition(1, 0, 0), blocks);
+            world.Players.Save("local", SamplePlayer());
+            world.Chunks(0).Save(new ChunkPosition(1, 0, 0), blocks); // Replaces the first edit, but has no player yet.
+        }
+
+        await WaitUntilAsync(() => Scalar("SELECT count(*) FROM players") == "1");
+
+        Assert.Equal("1", Scalar("SELECT count(*) FROM chunks"));
+        await world.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task DisposeAsync_HeldEdits_AreCommitted()
+    {
+        SqliteWorld world = await OpenWorldAsync(_directory.Path, 1, Bounds);
+        world.Players.Save("local", SamplePlayer());
+        world.Chunks(0).Save(new ChunkPosition(2, 0, 0), Enumerable.Repeat(BlockTypes.Stone, Chunk.Volume).ToArray());
+
+        await world.DisposeAsync();
+
+        Assert.Equal("1", Scalar("SELECT count(*) FROM chunks"));
+    }
+
+    [Fact]
+    public async Task Save_PlayerThatCouldNotBeReadBack_Throws()
+    {
+        await using SqliteWorld world = await OpenWorldAsync(_directory.Path, 1, Bounds);
+
+        Assert.Throws<ArgumentException>(() => world.Players.Save("local", SamplePlayer() with { Position = new Vector3(float.NaN, 0f, 0f) }));
+    }
+
+    [Fact]
+    public async Task Open_Version1World_AddsPlayersAndKeepsChunks()
+    {
+        SqliteWorld created = await OpenWorldAsync(_directory.Path, 1, Bounds);
+        created.Chunks(0).Save(new ChunkPosition(2, 0, 0), Enumerable.Repeat(BlockTypes.Stone, Chunk.Volume).ToArray());
+        await created.DisposeAsync();
+        Execute("DROP TABLE players");
+        Execute("PRAGMA user_version = 1");
+
+        SqliteWorld upgraded = await OpenWorldAsync(_directory.Path, 1, Bounds);
+        upgraded.Players.Save("local", SamplePlayer());
+        BlockId[] blocks = new BlockId[Chunk.Volume];
+        bool[] found = new bool[1];
+        upgraded.Chunks(0).ReadColumn(2, 0, 0, 0, blocks, found, TestContext.Current.CancellationToken);
+        await upgraded.DisposeAsync();
+
+        Assert.True(found[0]);
+        Assert.Equal(BlockTypes.Stone, blocks[0]);
+        Assert.Equal("2", Scalar("PRAGMA user_version"));
+        Assert.Equal("1", Scalar("SELECT count(*) FROM players"));
     }
 
     [Fact]
@@ -126,7 +285,7 @@ public sealed class SqliteWorldTests : IDisposable
         Execute("UPDATE world_meta SET value = '0' WHERE key = 'clean_shutdown'");
         using (FileStream file = new(DatabasePath, FileMode.Open, FileAccess.Write))
         {
-            file.Seek(4 * 4096, SeekOrigin.Begin);
+            file.Seek(5 * 4096, SeekOrigin.Begin); // Past the root pages of the three tables, into chunk data.
             file.Write(Enumerable.Repeat((byte)0xFF, 4096).ToArray());
         }
 
@@ -249,7 +408,7 @@ public sealed class SqliteWorldTests : IDisposable
         await world.DisposeAsync();
         using (FileStream file = new(DatabasePath, FileMode.Open, FileAccess.Write))
         {
-            file.Seek(4 * 4096, SeekOrigin.Begin);
+            file.Seek(5 * 4096, SeekOrigin.Begin); // Past the root pages of the three tables, into chunk data.
             file.Write(Enumerable.Repeat((byte)0xFF, 4096).ToArray());
         }
 
@@ -273,6 +432,25 @@ public sealed class SqliteWorldTests : IDisposable
         }
 
         throw new InvalidOperationException("No read failed, so the damage was not on any chunk's path.");
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition)
+    {
+        using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(5));
+        while (!condition())
+        {
+            await Task.Delay(5, timeout.Token);
+        }
+    }
+
+    // Every member differs from its default, so a field the blob drops or swaps is noticed.
+    private static SavedPlayer SamplePlayer()
+    {
+        ItemStack[] slots = new ItemStack[Inventory.SlotCount];
+        slots[0] = new ItemStack(BlockTypes.Stone, Inventory.MaxStack);
+        slots[8] = new ItemStack(new BlockId(300), 1);
+        return new SavedPlayer(2, new Vector3(-1234.5f, 70.25f, 99.75f), 725f, -42.5f, Flying: true, Noclip: true, SelectedSlot: 8, slots);
     }
 
     private Task<SqliteWorld> OpenWorldAsync(string directory, int seed, WorldBounds bounds, TimeProvider? clock = null)
