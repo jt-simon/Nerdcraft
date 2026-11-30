@@ -8,6 +8,10 @@ contain breaking changes.
 
 ## [Unreleased]
 
+### Changed
+
+- Saved chunks now use .NET 11's built-in Zstandard compression. Existing worlds open without conversion.
+
 ## [0.4.0] - 2026-11-29
 
 ### Changed

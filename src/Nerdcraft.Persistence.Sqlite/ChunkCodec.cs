@@ -3,12 +3,11 @@
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
+using System.IO.Compression;
 using System.Numerics;
 
 using Nerdcraft.Domain.Blocks;
 using Nerdcraft.Domain.World;
-
-using ZstdSharp;
 
 namespace Nerdcraft.Persistence.Sqlite;
 
@@ -29,11 +28,15 @@ internal sealed class ChunkCodec : IDisposable
     // The largest payload: the palette size, a full palette, and the widest index for every block.
     private const int MaxPayload = sizeof(ushort) + (Chunk.Volume * sizeof(ushort)) + (Chunk.Volume * MaxBitsPerIndex / 8);
 
-    private readonly Compressor _compressor = new(CompressionLevel);
-    private readonly ConcurrentBag<Decompressor> _decompressors = [];
+    // Limit the native decoder's window to the next power of two above the largest possible payload.
+    private static readonly int MaxWindowLog2 = BitOperations.Log2((uint)(MaxPayload - 1)) + 1;
+
+    private readonly ZstandardEncoder _encoder = new(CompressionLevel);
+    private readonly ConcurrentBag<ZstandardDecoder> _decoders = [];
 
     /// <summary>Returns the stored form of <paramref name="blocks"/>.</summary>
     /// <exception cref="ArgumentException"><paramref name="blocks"/> does not hold exactly <see cref="Chunk.Volume"/> blocks.</exception>
+    /// <exception cref="IOException">The chunk payload could not be compressed.</exception>
     public byte[] Encode(ReadOnlySpan<BlockId> blocks)
     {
         if (blocks.Length != Chunk.Volume)
@@ -98,22 +101,29 @@ internal sealed class ChunkCodec : IDisposable
             throw new InvalidDataException("The chunk blob uses an unknown compression.");
         }
 
-        byte[] buffer = ArrayPool<byte>.Shared.Rent(MaxPayload);
+        // Leave one extra byte so a full valid payload can finish without hitting the output limit.
+        byte[] buffer = ArrayPool<byte>.Shared.Rent(MaxPayload + 1);
         try
         {
-            if (!_decompressors.TryTake(out Decompressor? decompressor))
+            if (!_decoders.TryTake(out ZstandardDecoder? decoder))
             {
-                decompressor = new Decompressor();
+                decoder = new ZstandardDecoder(MaxWindowLog2);
             }
 
             bool reusable = false;
             try
             {
-                int length = decompressor.Unwrap(payload, buffer);
-                reusable = true; // The zstd frame was valid; a bad payload inside it does not spoil the decompressor.
+                OperationStatus status = decoder.Decompress(payload, buffer.AsSpan(0, MaxPayload + 1), out int consumed, out int length);
+                if (status != OperationStatus.Done || consumed != payload.Length || length > MaxPayload)
+                {
+                    throw new InvalidDataException("The chunk blob is corrupt.");
+                }
+
+                decoder.Reset();
+                reusable = true;
                 ReadPayload(buffer.AsSpan(0, length), blocks);
             }
-            catch (ZstdException exception)
+            catch (IOException exception)
             {
                 throw new InvalidDataException("The chunk blob is corrupt.", exception);
             }
@@ -121,11 +131,11 @@ internal sealed class ChunkCodec : IDisposable
             {
                 if (reusable)
                 {
-                    _decompressors.Add(decompressor);
+                    _decoders.Add(decoder);
                 }
                 else
                 {
-                    decompressor.Dispose();
+                    decoder.Dispose();
                 }
             }
         }
@@ -135,13 +145,13 @@ internal sealed class ChunkCodec : IDisposable
         }
     }
 
-    /// <summary>Releases the compressor and decompressors.</summary>
+    /// <summary>Releases the encoder and pooled decoders.</summary>
     public void Dispose()
     {
-        _compressor.Dispose();
-        while (_decompressors.TryTake(out Decompressor? decompressor))
+        _encoder.Dispose();
+        while (_decoders.TryTake(out ZstandardDecoder? decoder))
         {
-            decompressor.Dispose();
+            decoder.Dispose();
         }
     }
 
@@ -271,10 +281,18 @@ internal sealed class ChunkCodec : IDisposable
     // Compresses the payload, keeping the raw form when that is not smaller.
     private byte[] Compress(ReadOnlySpan<byte> payload)
     {
-        byte[] buffer = ArrayPool<byte>.Shared.Rent(Compressor.GetCompressBound(payload.Length));
+        int bound = checked((int)ZstandardEncoder.GetMaxCompressedLength(payload.Length));
+        byte[] buffer = ArrayPool<byte>.Shared.Rent(bound);
         try
         {
-            int written = _compressor.Wrap(payload, buffer);
+            _encoder.Reset();
+            _encoder.SetSourceLength(payload.Length);
+            OperationStatus status = _encoder.Compress(payload, buffer.AsSpan(0, bound), out int consumed, out int written, isFinalBlock: true);
+            if (status != OperationStatus.Done || consumed != payload.Length)
+            {
+                throw new IOException("Could not compress the chunk payload.");
+            }
+
             return written < payload.Length ? Frame(Zstandard, buffer.AsSpan(0, written)) : Frame(Raw, payload);
         }
         finally

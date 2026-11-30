@@ -37,9 +37,9 @@ SOFTWARE.
 
 ## .NET runtime
 
-- Source: [.NET](https://github.com/dotnet/dotnet) (MIT, .NET Foundation and contributors), including MsQuic on Windows
+- Source: [.NET](https://github.com/dotnet/dotnet) (MIT, .NET Foundation and contributors), including [Zstandard](https://github.com/facebook/zstd) (BSD-3-Clause, Meta) and, on Windows, MsQuic
 - Location: the released downloads, which are self-contained; not copied into this repository
-- Use: runs the game
+- Use: runs the game and compresses saved chunks
 - License: each download has the runtime's own `LICENSE.TXT` and `THIRD-PARTY-NOTICES.TXT`, matching the version it contains, in `licenses/dotnet/`
 
 ## raylib and Raylib-cs
@@ -55,13 +55,6 @@ SOFTWARE.
 - Location: NuGet packages used by `src/Nerdcraft.Persistence.Sqlite`; not copied into this repository
 - Use: stores the saved world
 - License: Microsoft.Data.Sqlite has the same MIT license as the .NET runtime (`licenses/dotnet/LICENSE.TXT` in a download); SQLitePCLRaw, [Apache-2.0](licenses/apache-2.0.txt)
-
-## ZstdSharp.Port
-
-- Source: [ZstdSharp.Port](https://github.com/oleg-st/ZstdSharp) (MIT, Oleg Stepanischev), a C# port of [Zstandard](https://github.com/facebook/zstd) (BSD-3-Clause, Meta)
-- Location: NuGet package used by `src/Nerdcraft.Persistence.Sqlite`; not copied into this repository
-- Use: compresses saved chunks
-- License: [ZstdSharp](licenses/zstdsharp.txt) and [Zstandard](licenses/zstd.txt)
 
 ## AppImage runtime
 
