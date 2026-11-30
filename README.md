@@ -13,9 +13,13 @@ Each [release](https://github.com/jt-simon/Nerdcraft/releases) made by the relea
 (`.AppImage` or `.tar.gz`) and Windows (`.zip`) that run without installing .NET. The `AppImage-runtime-*-source` files
 are source code the AppImage's license requires; you do not need them to play.
 
+Both the Linux and Windows builds need a 64-bit Intel or AMD processor with `x86-64-v2` support (which includes SSE4.2
+and POPCNT); .NET 11 does not run on older ones. A processor without `x86-64-v3` support (which includes AVX2) can still
+run the game, but it might start more slowly.
+
 The Linux builds still use these from your system:
 
-- x86-64 with glibc 2.38 or newer (for example Ubuntu 24.04, Fedora 39 or Debian 13)
+- glibc 2.38 or newer (for example Ubuntu 24.04, Fedora 39 or Debian 13)
 - the C++ runtime (`libstdc++` and `libgcc`)
 - ICU (`libicu`)
 - X11 libraries (`libX11`, `libXcursor`, `libXi`, `libXinerama` and `libXrandr`), with XWayland on a Wayland desktop
