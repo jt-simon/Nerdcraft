@@ -8,6 +8,13 @@ contain breaking changes.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-11-29
+
+### Changed
+
+- Nerdcraft now runs on .NET 11. Building from source needs the .NET 11 SDK. The bundled SQLite is updated to 3.54.1.
+- The processor must now support `x86-64-v2` (which includes SSE4.2 and POPCNT), because .NET 11 does not run on older ones. On a processor without `x86-64-v3` support (which includes AVX2), the game might start more slowly.
+
 ## [0.3.0] - 2026-11-29
 
 ### Added
@@ -142,7 +149,8 @@ contain breaking changes.
 - Continuous integration, CodeQL and Dependabot workflows.
 - README, architecture docs, contributing guide, security policy and agent instructions.
 
-[Unreleased]: https://github.com/jt-simon/Nerdcraft/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/jt-simon/Nerdcraft/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/jt-simon/Nerdcraft/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/jt-simon/Nerdcraft/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/jt-simon/Nerdcraft/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/jt-simon/Nerdcraft/releases/tag/v0.1.0

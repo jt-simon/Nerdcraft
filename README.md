@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/jt-simon/Nerdcraft/actions/workflows/ci.yml/badge.svg)](https://github.com/jt-simon/Nerdcraft/actions/workflows/ci.yml)
 
-A voxel sandbox game written in C# on .NET 10.
+A voxel sandbox game written in C# on .NET 11.
 
 **Status:** early prototype, still in the planning stage. Terrain generates and streams around a fly
 camera; not much else exists yet, and everything is likely to change.
@@ -13,9 +13,13 @@ Each [release](https://github.com/jt-simon/Nerdcraft/releases) made by the relea
 (`.AppImage` or `.tar.gz`) and Windows (`.zip`) that run without installing .NET. The `AppImage-runtime-*-source` files
 are source code the AppImage's license requires; you do not need them to play.
 
+Both the Linux and Windows builds need a 64-bit Intel or AMD processor with `x86-64-v2` support (which includes SSE4.2
+and POPCNT); .NET 11 does not run on older ones. A processor without `x86-64-v3` support (which includes AVX2) can still
+run the game, but it might start more slowly.
+
 The Linux builds still use these from your system:
 
-- x86-64 with glibc 2.38 or newer (for example Ubuntu 24.04, Fedora 39 or Debian 13)
+- glibc 2.38 or newer (for example Ubuntu 24.04, Fedora 39 or Debian 13)
 - the C++ runtime (`libstdc++` and `libgcc`)
 - ICU (`libicu`)
 - X11 libraries (`libX11`, `libXcursor`, `libXi`, `libXinerama` and `libXrandr`), with XWayland on a Wayland desktop
@@ -48,7 +52,7 @@ gh attestation verify <file> --repo jt-simon/Nerdcraft \
 
 ## Run
 
-Requires the [.NET 10 SDK](https://dotnet.microsoft.com/download).
+Requires the [.NET 11 SDK](https://dotnet.microsoft.com/download).
 
 ```bash
 dotnet run --project src/Nerdcraft.Desktop
@@ -61,7 +65,7 @@ dotnet publish src/Nerdcraft.Desktop -c Release -r linux-x64
 dotnet publish src/Nerdcraft.Desktop -c Release -r win-x64
 ```
 
-The result is a self-contained folder in `src/Nerdcraft.Desktop/bin/Release/net10.0/<platform>/publish/`; copy the whole
+The result is a self-contained folder in `src/Nerdcraft.Desktop/bin/Release/net11.0/<platform>/publish/`; copy the whole
 folder. It is compiled ReadyToRun for faster startup (not Native AOT).
 
 WASD move, Space jump (swim up, fly up), Shift sneak (swim down, fly down), double-tap W sprint, F toggle flight, N toggle noclip, mouse look, left button break, right button place, 1-9 / wheel hotbar, F3 debug overlay, Esc pause menu (Resume / Settings / Quit, frees the mouse; Esc also leaves Settings), F11 maximize.

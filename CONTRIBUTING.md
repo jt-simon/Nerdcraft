@@ -5,7 +5,7 @@ anything large before you build it.
 
 ## Build and test
 
-Requires the .NET 10 SDK.
+Requires the .NET 11 SDK.
 
 ```bash
 dotnet build Nerdcraft.slnx                        # zero warnings (warnings are errors)
