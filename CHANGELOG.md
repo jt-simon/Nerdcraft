@@ -8,6 +8,10 @@ contain breaking changes.
 
 ## [Unreleased]
 
+### Changed
+
+- Nerdcraft now runs on .NET 11. Building from source needs the .NET 11 SDK. The bundled SQLite is updated to 3.54.1.
+
 ## [0.3.0] - 2026-11-29
 
 ### Added

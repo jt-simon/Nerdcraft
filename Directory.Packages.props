@@ -2,6 +2,7 @@
 
   <PropertyGroup>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+    <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
   </PropertyGroup>
 
   <ItemGroup>
@@ -9,6 +10,18 @@
     <PackageVersion Include="Raylib-cs" Version="8.1.0" />
     <PackageVersion Include="xunit.v3.mtp-v2" Version="4.0.3" />
     <PackageVersion Include="ZstdSharp.Port" Version="0.9.1" />
+  </ItemGroup>
+
+  <!-- Transitive dependencies, pinned to pick up fixes before the packages above require them.
+       Microsoft.ApplicationInsights is deliberately not pinned: Microsoft.Testing.Extensions.Telemetry 2.5.3 throws
+       MissingMethodException with 3.x. -->
+  <ItemGroup>
+    <PackageVersion Include="Microsoft.Bcl.AsyncInterfaces" Version="11.0.0" />
+    <PackageVersion Include="Microsoft.Testing.Extensions.Telemetry" Version="2.5.3" />
+    <PackageVersion Include="Microsoft.Testing.Extensions.TrxReport.Abstractions" Version="2.5.3" />
+    <PackageVersion Include="Microsoft.Testing.Platform" Version="2.5.3" />
+    <PackageVersion Include="Microsoft.Testing.Platform.MSBuild" Version="2.5.3" />
+    <PackageVersion Include="SQLite" Version="3.54.1" />
   </ItemGroup>
 
 </Project>

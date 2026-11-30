@@ -1,7 +1,7 @@
 # AGENTS.md
 
 Rules for coding agents in this repo. Humans: see [README.md](README.md).
-Nerdcraft is a voxel game in C# / .NET 10 (prototype stage). Clean architecture keeps the renderer
+Nerdcraft is a voxel game in C# / .NET 11 (prototype stage). Clean architecture keeps the renderer
 swappable (raylib today). Read the **Hard rules** and **Before you finish** sections every time.
 
 ## Hard rules
