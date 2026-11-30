@@ -222,7 +222,7 @@ public sealed class NerdcraftGame : IAsyncDisposable
     }
 
     /// <summary>
-    /// Creates a game with the default wiring: heightmap terrain, culled meshing, and a threaded <see cref="ChunkPipeline"/>.
+    /// Creates a game with the default wiring: density terrain, culled meshing, and a threaded <see cref="ChunkPipeline"/>.
     /// A new player starts standing on the terrain surface, or on the sea if that is higher, at X = 8, Z = 8; a saved one is restored.
     /// </summary>
     /// <param name="settings">Configuration for streaming and the camera.</param>
@@ -241,10 +241,10 @@ public sealed class NerdcraftGame : IAsyncDisposable
         settings.Validate();
         SavedPlayer? saved = playerStore?.Load(LocalPlayerId); // Before the workers start, so a failure leaves none running.
         WorldTime? savedTime = clockStore?.Load();
-        HeightmapTerrainGenerator generator = new(settings.Seed, settings.Bounds);
+        DensityTerrainGenerator generator = new(settings.Seed, settings.Bounds);
         ChunkPipeline pipeline = new(generator, new CulledChunkMesher(), settings.WorkerCount, settings.Bounds, store: store);
         return new NerdcraftGame(
-            settings, pipeline, new VoxelWorld(), Math.Max(generator.SurfaceHeight(8, 8), HeightmapTerrainGenerator.SeaLevel) + 1, store,
+            settings, pipeline, new VoxelWorld(), Math.Max(generator.SurfaceHeight(8, 8), DensityTerrainGenerator.SeaLevel) + 1, store,
             settingsStore, playerStore, saved, respawn, clockStore, savedTime);
     }
 

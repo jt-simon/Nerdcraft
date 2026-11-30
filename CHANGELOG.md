@@ -11,6 +11,8 @@ contain breaking changes.
 ### Changed
 
 - Saved chunks now use .NET 11's built-in Zstandard compression. Existing worlds open without conversion.
+- New terrain, shaped more like modern block worlds. Continents, coasts, wide level plains and mountain ranges are formed separately, peaks are taller and sharper, and mountains have cliffs and overhangs. Caves gain patches of thin, winding "noodle" tunnels. Every seed now makes a different world than before. In a world saved by an earlier version, saved chunks keep their old terrain and newly generated ones use the new terrain, so expect sudden walls and gaps where they meet. Generating terrain takes somewhat longer.
+- `HeightmapTerrainGenerator` is replaced by `DensityTerrainGenerator`. Its `SurfaceHeight` returns the topmost solid block before caves; there can be open space below it. New worlds record their generator as `density`.
 
 ## [0.4.0] - 2026-11-29
 

@@ -470,7 +470,7 @@ public sealed class ChunkStreamer(VoxelWorld world, IChunkWorkQueue queue, GameS
 
                 if (!_entries.TryGetValue(position, out Entry? entry))
                 {
-                    // A column is requested whole so its workers share the heightmap; every row gets an entry at once.
+                    // A column is requested whole so its workers share each column's shape; every row gets an entry at once.
                     if (!queue.TryRequestGenerateColumn(position.X, position.Z, _settings.Bounds.MinChunkY, _settings.Bounds.MaxChunkY))
                     {
                         return false;

@@ -27,7 +27,7 @@ public sealed class TitleScene : IAsyncDisposable
     public static readonly WorldBounds Bounds = new(-16, 95);
 
     // The mountain the camera circles. Chunks stream around this fixed point, so they load only once.
-    private static readonly Vector3 Center = new(-576f, 0f, -576f);
+    private static readonly Vector3 Center = new(192f, 0f, -352f);
 
     private const float OrbitRadius = 85f;
     private const float EyeHeight = 72f;
@@ -64,13 +64,13 @@ public sealed class TitleScene : IAsyncDisposable
         (_farPlane, _fog) = NerdcraftGame.ViewDistance(scene.RenderDistance);
     }
 
-    /// <summary>Creates the scene with the default wiring: heightmap terrain, culled meshing, and a threaded <see cref="ChunkPipeline"/>.</summary>
+    /// <summary>Creates the scene with the default wiring: density terrain, culled meshing, and a threaded <see cref="ChunkPipeline"/>.</summary>
     /// <param name="settings">As for the constructor; also supplies the number of workers.</param>
     /// <exception cref="ArgumentOutOfRangeException">A value in <paramref name="settings"/> is out of range.</exception>
     public static TitleScene Create(GameSettings settings)
     {
         settings.Validate();
-        ChunkPipeline pipeline = new(new HeightmapTerrainGenerator(Seed, Bounds), new CulledChunkMesher(), settings.WorkerCount, Bounds);
+        ChunkPipeline pipeline = new(new DensityTerrainGenerator(Seed, Bounds), new CulledChunkMesher(), settings.WorkerCount, Bounds);
         return new TitleScene(settings, pipeline, new VoxelWorld());
     }
 

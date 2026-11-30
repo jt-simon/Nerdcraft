@@ -129,7 +129,7 @@ The rules live in Domain so a future server can run exactly the code a client do
   without changing threads.
 - **CPU-heavy work runs on workers.** `ChunkPipeline` generates terrain and meshes chunks on up to 4 tasks
   fed by a bounded `Channel`. Terrain is generated a whole column (every chunk row at one X and Z) per job,
-  so the heightmap is computed once per column. Admission also limits outstanding generation rows and meshes,
+  so each column's 2D shape is computed once. Admission also limits outstanding generation rows and meshes,
   including completed results waiting on the main thread. Shutdown stops workers before returning buffers and
   snapshots left in the channels.
 - **Workers never see live chunk data.** Meshing runs on a pooled `ChunkSnapshot` (the chunk plus a
