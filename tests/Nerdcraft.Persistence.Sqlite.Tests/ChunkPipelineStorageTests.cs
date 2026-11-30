@@ -23,7 +23,7 @@ public sealed class ChunkPipelineStorageTests : IDisposable
     public async Task GenerateColumn_AfterReopen_LoadsStoredChunksWithoutGenerating()
     {
         SqliteWorld world = await SqliteWorld.OpenAsync(_directory.Path, 5, Bounds, null, TestContext.Current.CancellationToken);
-        Dictionary<ChunkPosition, BlockId[]> generated = await GenerateColumnAsync(new HeightmapTerrainGenerator(5, Bounds), world);
+        Dictionary<ChunkPosition, BlockId[]> generated = await GenerateColumnAsync(new DensityTerrainGenerator(5, Bounds), world);
         await world.DisposeAsync();
 
         await using SqliteWorld reopened = await SqliteWorld.OpenAsync(_directory.Path, 5, Bounds, null, TestContext.Current.CancellationToken);

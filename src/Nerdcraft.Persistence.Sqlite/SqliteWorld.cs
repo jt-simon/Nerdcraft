@@ -19,7 +19,7 @@ public sealed class SqliteWorld : IAsyncDisposable
 {
     private const int ApplicationId = 0x4E524346; // 'NRCF'
     private const int SchemaVersion = 2; // Version 2 added the players table.
-    private const string GeneratorName = "heightmap";
+    private const string GeneratorName = "density";
     private const int GeneratorVersion = 1;
     internal const string DatabaseFile = "world.db";
     internal const string LockFile = "session.lock";

@@ -20,7 +20,7 @@ public class ChunkPipelineTests
     [Fact]
     public async Task Generate_ManyRequests_ReturnsEveryChunkOnce()
     {
-        await using ChunkPipeline pipeline = new(new HeightmapTerrainGenerator(5, WorldBounds.Default), new CulledChunkMesher(), workerCount: 3, WorldBounds.Default);
+        await using ChunkPipeline pipeline = new(new DensityTerrainGenerator(5, WorldBounds.Default), new CulledChunkMesher(), workerCount: 3, WorldBounds.Default);
         List<ChunkPosition> requested = [.. Enumerable.Range(0, 20).Select(i => new ChunkPosition(i, 1, -i))];
         foreach (ChunkPosition position in requested)
         {
@@ -45,7 +45,7 @@ public class ChunkPipelineTests
     [Fact]
     public async Task GenerateColumn_WithStore_UsesStoredRowsAndGeneratesAndSavesTheRest()
     {
-        HeightmapTerrainGenerator generator = new(5, WorldBounds.Default);
+        DensityTerrainGenerator generator = new(5, WorldBounds.Default);
         InMemoryChunkStore store = new();
         BlockId[] stored = new BlockId[Chunk.Volume];
         stored[Chunk.Index(2, 3, 4)] = BlockTypes.Gravel;
@@ -78,7 +78,7 @@ public class ChunkPipelineTests
     public async Task GenerateColumn_StoreBusy_PublishesTheRowOnlyAfterTheSaveCompletes()
     {
         GatedStore store = new();
-        await using ChunkPipeline pipeline = new(new HeightmapTerrainGenerator(5, WorldBounds.Default), new CulledChunkMesher(), workerCount: 1, WorldBounds.Default, store: store);
+        await using ChunkPipeline pipeline = new(new DensityTerrainGenerator(5, WorldBounds.Default), new CulledChunkMesher(), workerCount: 1, WorldBounds.Default, store: store);
         Assert.True(pipeline.TryRequestGenerateColumn(0, 0, 0, 0));
         await store.Entered.WaitAsync(Timeout, TestContext.Current.CancellationToken);
 
@@ -94,7 +94,7 @@ public class ChunkPipelineTests
     public async Task DisposeAsync_WorkerWaitingOnTheStore_Completes()
     {
         GatedStore store = new();
-        ChunkPipeline pipeline = new(new HeightmapTerrainGenerator(5, WorldBounds.Default), new CulledChunkMesher(), workerCount: 1, WorldBounds.Default, store: store);
+        ChunkPipeline pipeline = new(new DensityTerrainGenerator(5, WorldBounds.Default), new CulledChunkMesher(), workerCount: 1, WorldBounds.Default, store: store);
         Assert.True(pipeline.TryRequestGenerateColumn(0, 0, 0, 0));
         await store.Entered.WaitAsync(Timeout, TestContext.Current.CancellationToken);
 
@@ -107,7 +107,7 @@ public class ChunkPipelineTests
     {
         VoxelWorld world = TestWorlds.WithEmptyChunks(new ChunkPosition(0, 0, 0));
         world.SetBlock(new BlockPosition(1, 1, 1), BlockTypes.Stone);
-        await using ChunkPipeline pipeline = new(new HeightmapTerrainGenerator(5, WorldBounds.Default), new CulledChunkMesher(), workerCount: 1, WorldBounds.Default);
+        await using ChunkPipeline pipeline = new(new DensityTerrainGenerator(5, WorldBounds.Default), new CulledChunkMesher(), workerCount: 1, WorldBounds.Default);
         ChunkSnapshot snapshot = ChunkSnapshot.Create(world, new ChunkPosition(0, 0, 0));
         int version = snapshot.Version;
 
@@ -123,7 +123,7 @@ public class ChunkPipelineTests
     [Fact]
     public async Task GenerateColumn_ManyRows_ReturnsEachRowAtItsOwnPosition()
     {
-        HeightmapTerrainGenerator generator = new(5, WorldBounds.Default);
+        DensityTerrainGenerator generator = new(5, WorldBounds.Default);
         await using ChunkPipeline pipeline = new(generator, new CulledChunkMesher(), workerCount: 2, WorldBounds.Default);
         Assert.True(pipeline.TryRequestGenerateColumn(3, -2, -1, 1));
 
@@ -150,7 +150,7 @@ public class ChunkPipelineTests
     [Fact]
     public async Task TryRequestGenerateColumn_MaxBelowMin_ThrowsOnTheCallingThread()
     {
-        await using ChunkPipeline pipeline = new(new HeightmapTerrainGenerator(5, WorldBounds.Default), new CulledChunkMesher(), workerCount: 1, WorldBounds.Default);
+        await using ChunkPipeline pipeline = new(new DensityTerrainGenerator(5, WorldBounds.Default), new CulledChunkMesher(), workerCount: 1, WorldBounds.Default);
 
         Assert.Throws<ArgumentOutOfRangeException>(() => pipeline.TryRequestGenerateColumn(0, 0, 2, 1));
     }
@@ -337,7 +337,7 @@ public class ChunkPipelineTests
     [Fact]
     public async Task DisposeAsync_CalledTwice_DoesNotThrow()
     {
-        ChunkPipeline pipeline = new(new HeightmapTerrainGenerator(5, WorldBounds.Default), new CulledChunkMesher(), workerCount: 1, WorldBounds.Default);
+        ChunkPipeline pipeline = new(new DensityTerrainGenerator(5, WorldBounds.Default), new CulledChunkMesher(), workerCount: 1, WorldBounds.Default);
 
         await pipeline.DisposeAsync();
         await pipeline.DisposeAsync();
