@@ -3,6 +3,7 @@
 using System.Diagnostics.Metrics;
 using System.Numerics;
 
+using Nerdcraft.Application.Chat;
 using Nerdcraft.Application.Ports;
 using Nerdcraft.Application.Rendering;
 using Nerdcraft.Application.Ui;
@@ -576,6 +577,101 @@ public sealed unsafe class RaylibRenderer : IRenderer, IDisposable
                 }
             }
         }
+
+        if (hud.Chat is { } chat)
+        {
+            DrawChat(chat, hud.Hotbar.Count > 0 ? hud.Hotbar[0].Bounds.Y : Raylib_cs.Raylib.GetScreenHeight());
+        }
+    }
+
+    // Bottom left, above the hotbar and the hover text so neither is covered: the log's lines, newest at the bottom, each wrapped to
+    // the panel, then the line being typed on a darker band. Text is clipped to the panel.
+    private static void DrawChat(ChatView chat, float hotbarTop)
+    {
+        const int FontSize = 20;
+        const int LineHeight = 24;
+        const int Margin = 10;
+        const int Padding = 6;
+        const int HoverTextClearance = 36; // The hover text above the hotbar is 24 high, with gaps.
+        int width = Math.Min(640, Raylib_cs.Raylib.GetScreenWidth() - (2 * Margin));
+        int draftTop = (int)hotbarTop - HoverTextClearance - LineHeight;
+        int y = draftTop - 4;
+        Raylib_cs.Raylib.BeginScissorMode(Margin, 0, width, Raylib_cs.Raylib.GetScreenHeight());
+
+        for (int i = chat.Lines.Count - 1; i >= 0 && y > 0; i--)
+        {
+            ChatLineView line = chat.Lines[i];
+            List<string> rows = Wrap(line.Text, width - (2 * Padding), FontSize);
+            y -= rows.Count * LineHeight;
+            byte alpha = (byte)MathF.Round(line.Opacity * 255f);
+            Color color = line.Kind switch
+            {
+                ChatMessageKind.Error => new Color((byte)255, (byte)110, (byte)110, alpha),
+                ChatMessageKind.Info => new Color((byte)255, (byte)255, (byte)150, alpha),
+                _ => new Color((byte)255, (byte)255, (byte)255, alpha),
+            };
+            for (int row = 0; row < rows.Count; row++)
+            {
+                int rowTop = y + (row * LineHeight);
+                Raylib_cs.Raylib.DrawRectangle(Margin, rowTop, width, LineHeight, new Color((byte)0, (byte)0, (byte)0, (byte)(alpha * 100 / 255)));
+                Raylib_cs.Raylib.DrawText(rows[row], Margin + Padding, rowTop + 2, FontSize, color);
+            }
+        }
+
+        if (chat.Draft is { } draft)
+        {
+            Raylib_cs.Raylib.DrawRectangle(Margin, draftTop, width, LineHeight, new Color((byte)0, (byte)0, (byte)0, (byte)160));
+
+            // A line wider than the panel shows its end, where the typing happens.
+            string shown = draft + "_";
+            while (shown.Length > 1 && Raylib_cs.Raylib.MeasureText(shown, FontSize) > width - (2 * Padding))
+            {
+                shown = shown[1..];
+            }
+
+            Raylib_cs.Raylib.DrawText(shown, Margin + Padding, draftTop + 2, FontSize, Color.White);
+        }
+
+        Raylib_cs.Raylib.EndScissorMode();
+    }
+
+    // Breaks text into rows no wider than maxWidth pixels, at spaces where it can and inside a word that is wider than a row.
+    private static List<string> Wrap(string text, int maxWidth, int fontSize)
+    {
+        List<string> rows = [];
+        string current = string.Empty;
+        foreach (string word in text.Split(' '))
+        {
+            string candidate = current.Length == 0 ? word : current + " " + word;
+            if (Raylib_cs.Raylib.MeasureText(candidate, fontSize) <= maxWidth)
+            {
+                current = candidate;
+                continue;
+            }
+
+            if (current.Length > 0)
+            {
+                rows.Add(current);
+            }
+
+            string rest = word;
+            while (rest.Length > 1 && Raylib_cs.Raylib.MeasureText(rest, fontSize) > maxWidth)
+            {
+                int cut = rest.Length - 1;
+                while (cut > 1 && Raylib_cs.Raylib.MeasureText(rest[..cut], fontSize) > maxWidth)
+                {
+                    cut--;
+                }
+
+                rows.Add(rest[..cut]);
+                rest = rest[cut..];
+            }
+
+            current = rest;
+        }
+
+        rows.Add(current);
+        return rows;
     }
 
     // Centered above the slot, with a one-pixel black shadow.

@@ -66,12 +66,20 @@ translucent is a presentation choice, so it lives in `BlockPalette`, not in the 
 Targeting is decided in Application (`LocalPlayer.Target` casts from the eye through `VoxelRaycast`, skipping water, within
 5 blocks). Walking view bob is interpolated in `LocalPlayer`. The rendered camera, targeting ray, and block reach check share
 the bobbed eye position, while chunk loading uses the unbobbed eye. The renderer draws the targeted block outline and the
-`HudView` (crosshair and hotbar) given to `EndFrame`.
+`HudView` (crosshair, hotbar and chat) given to `EndFrame`.
 
 The host supplies simulation and elapsed UI deltas to `NerdcraftGame.Update`. The Desktop host caps the
 simulation delta to limit gameplay steps after a hitch and passes uncapped frame time as the UI delta.
 Application advances HUD timers that continue during pause using the UI delta and computes label visibility
 and opacity. Renderers draw the resulting `HudView`.
+
+The chat box (`ChatBox`, with `ChatLayout` choosing the lines to show) is Application state. The adapter reports the keys that
+open it and send its line (`InputState.OpenChat`, `OpenCommand`, `Submit`); `TextField.Edit` applies typing, as for the world
+selection fields. While it is open `NerdcraftGame.Update` strips every gameplay field from the input, so the player gets no input
+and nothing toggles, but the world (gravity, momentum, the clock) keeps running; Esc closes it instead of pausing. The host releases the cursor while
+`NerdcraftGame.IsChatOpen`, as it does while paused. A line starting with `/` goes to `CommandProcessor.Execute`, which reads and
+changes only the `CommandContext` it is given (the username, hotbar, player, world bounds and clock; a command that sets the time changes the context's copy, which `NerdcraftGame` writes back) and returns the lines to show, so commands need no
+renderer, store or thread. `BlockTypes.All` lists the blocks a command can name.
 
 ## Time of day and lighting
 

@@ -2,6 +2,7 @@
 
 using System.Numerics;
 
+using Nerdcraft.Application.Chat;
 using Nerdcraft.Application.Input;
 using Nerdcraft.Application.Meshing;
 using Nerdcraft.Application.Player;
@@ -492,6 +493,115 @@ public class NerdcraftGameTests
         Assert.True(Vector3.Distance(new Vector3(8.5f, 101.62f, 8.5f), eye) < 1e-3f);
     }
 
+    private static readonly InputState OpenChat = new(Vector2.Zero, Vector2.Zero, false, false, ScreenSize: Screen, OpenChat: true);
+
+    [Fact]
+    public void Update_ChatOpen_PlayerDoesNotMove()
+    {
+        VoxelWorld world = new();
+        (NerdcraftGame game, FakeRenderer renderer) = CreateWalkingGame(world, viewBobbing: false);
+        game.Update(OpenChat, 0.05f);
+        InputState walk = new(Vector2.UnitY, Vector2.Zero, false, false, ScreenSize: Screen);
+        for (int i = 0; i < 20; i++)
+        {
+            game.Update(walk, 0.05f); // Lets any momentum from before settle.
+        }
+
+        game.Render(renderer);
+        Vector3 settled = renderer.DebugOverlays[^1]!.Value.CameraPosition;
+        for (int i = 0; i < 20; i++)
+        {
+            game.Update(walk, 0.05f);
+        }
+
+        game.Render(renderer);
+        Assert.True(game.IsChatOpen);
+        // Walking for a second would cover several blocks; what is left is momentum still dying away.
+        Assert.True(Vector3.Distance(settled, renderer.DebugOverlays[^1]!.Value.CameraPosition) < 1e-3f);
+    }
+
+    [Fact]
+    public void Update_EscapeWhileChatOpen_ClosesChatWithoutPausing()
+    {
+        (NerdcraftGame game, _) = CreateDebugTestGame();
+        game.Update(OpenChat, 0.016f);
+
+        game.Update(TogglePause, 0.016f);
+
+        Assert.False(game.IsChatOpen);
+        Assert.False(game.IsPaused);
+    }
+
+    [Fact]
+    public void Update_OpenChatWhilePaused_DoesNothing()
+    {
+        (NerdcraftGame game, _) = CreateDebugTestGame();
+        game.Update(TogglePause, 0.016f);
+
+        game.Update(OpenChat, 0.016f);
+
+        Assert.False(game.IsChatOpen);
+    }
+
+    [Fact]
+    public void Update_SlashOpensChat_DraftStartsWithSlashOnce()
+    {
+        (NerdcraftGame game, FakeRenderer renderer) = CreateDebugTestGame();
+
+        // The key that opens the box also types its character on the same frame.
+        game.Update(OpenChat with { OpenChat = false, OpenCommand = true, TypedText = "/" }, 0.016f);
+        game.Render(renderer);
+
+        Assert.Equal("/", renderer.Huds[^1]!.Value.Chat!.Value.Draft);
+    }
+
+    [Fact]
+    public void Update_TypedLineSubmitted_AppearsAsAPlayerMessageAndClosesChat()
+    {
+        (NerdcraftGame game, FakeRenderer renderer) = CreateDebugTestGame();
+        game.Update(OpenChat with { OpenChat = true, TypedText = "t" }, 0.016f);
+
+        game.Update(OpenChat with { OpenChat = false, TypedText = "hi" }, 0.016f);
+        game.Update(OpenChat with { OpenChat = false, Submit = true }, 0.016f);
+        game.Render(renderer);
+
+        Assert.False(game.IsChatOpen);
+        ChatLineView line = Assert.Single(renderer.Huds[^1]!.Value.Chat!.Value.Lines);
+        Assert.Equal("<Player> hi", line.Text);
+        Assert.Equal(ChatMessageKind.Player, line.Kind);
+    }
+
+    [Fact]
+    public void Update_GiveCommandSubmitted_PutsBlocksInTheHotbarAndReportsIt()
+    {
+        (NerdcraftGame game, FakeRenderer renderer) = CreateDebugTestGame();
+        game.Update(OpenChat with { OpenChat = false, OpenCommand = true, TypedText = "/" }, 0.016f);
+
+        game.Update(OpenChat with { OpenChat = false, TypedText = "give stone 64" }, 0.016f);
+        game.Update(OpenChat with { OpenChat = false, Submit = true }, 0.016f);
+        game.Render(renderer);
+
+        HudView hud = renderer.Huds[^1]!.Value;
+        Assert.Equal("stone", hud.Hotbar[0].Icon);
+        Assert.Equal(64, hud.Hotbar[0].Count);
+        ChatLineView line = Assert.Single(hud.Chat!.Value.Lines);
+        Assert.Equal("Gave 64 Stone to Player.", line.Text);
+        Assert.Equal(ChatMessageKind.Info, line.Kind);
+    }
+
+    [Fact]
+    public void Update_TimeSetCommandSubmitted_ChangesTheSky()
+    {
+        (NerdcraftGame game, FakeRenderer renderer) = CreateDebugTestGame();
+        game.Update(OpenChat with { OpenChat = false, OpenCommand = true, TypedText = "/" }, 0.016f);
+
+        game.Update(OpenChat with { OpenChat = false, TypedText = "time set midnight" }, 0.016f);
+        game.Update(OpenChat with { OpenChat = false, Submit = true }, 0.016f);
+        game.Render(renderer);
+
+        Assert.Equal(SkyView.At(new WorldTime(WorldTime.Midnight)), renderer.Skies[^1]);
+    }
+
     [Fact]
     public void Update_ClickOnQuitWhilePaused_RequestsExit()
     {
@@ -714,6 +824,47 @@ public class NerdcraftGameTests
         game.Update(held, 0.016f);
 
         Assert.Equal(BlockId.Air, world.GetBlock(target));
+    }
+
+    [Fact]
+    public void Update_ChatClosedWhileBreakHeld_DoesNotBreakUntilPressedAgain()
+    {
+        VoxelWorld world = new();
+        GameSettings settings = new() { RenderDistance = 1, Bounds = new WorldBounds(0, Chunk.Size - 1), MaxUploadsPerFrame = 100 };
+        NerdcraftGame game = new(settings, new InlineChunkWorkQueue(new HalfSlabGenerator(), new CulledChunkMesher()), world, spawnHeight: 8f);
+        FakeRenderer renderer = new();
+        RenderFrames(game, renderer, LookDown);
+        Vector3 min = renderer.Outlines[^1].Min;
+        BlockPosition target = new((int)MathF.Round(min.X), (int)MathF.Round(min.Y), (int)MathF.Round(min.Z));
+        InputState held = new(Vector2.Zero, Vector2.Zero, false, false, Break: true, ScreenSize: Screen);
+
+        game.Update(OpenChat, 0.016f);
+        game.Update(held with { TogglePause = true }, 0.016f); // Esc closes the box with the button still down.
+        game.Update(held, 0.016f);
+
+        Assert.Equal(BlockTypes.Stone, world.GetBlock(target));
+
+        game.Update(held with { Break = false }, 0.016f);
+        game.Update(held, 0.016f);
+
+        Assert.Equal(BlockId.Air, world.GetBlock(target));
+    }
+
+    [Fact]
+    public void Update_FlyPressedJustBeforeChatOpens_DoesNotFlyWhileChatIsOpen()
+    {
+        (NerdcraftGame game, FakeRenderer renderer) = CreateDebugTestGame();
+        game.Update(ToggleDebug, 0f);
+        game.Update(new InputState(Vector2.Zero, Vector2.Zero, false, false, ToggleFly: true), 0f); // No tick yet, so the request waits.
+        game.Update(OpenChat, 0f);
+
+        for (int i = 0; i < 10; i++)
+        {
+            game.Update(new InputState(Vector2.Zero, Vector2.Zero, false, false, ScreenSize: Screen), 0.05f);
+        }
+
+        game.Render(renderer);
+        Assert.True(renderer.DebugOverlays[^1]!.Value.CameraPosition.Y < 101.6f); // Falling, not hovering at the spawn height.
     }
 
     [Fact]

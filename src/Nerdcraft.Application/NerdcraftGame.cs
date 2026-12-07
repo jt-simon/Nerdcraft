@@ -5,6 +5,8 @@ using System.Diagnostics.Metrics;
 using System.Numerics;
 using System.Runtime.ExceptionServices;
 
+using Nerdcraft.Application.Chat;
+using Nerdcraft.Application.Commands;
 using Nerdcraft.Application.Input;
 using Nerdcraft.Application.Meshing;
 using Nerdcraft.Application.Player;
@@ -59,6 +61,7 @@ public sealed class NerdcraftGame : IAsyncDisposable
     private float _farPlane;
     private DistanceFog _distanceFog;
     private bool _showDebug;
+    private readonly ChatBox _chat = new();
     private int _ignoreLookFrames;
     private Vector2 _screenSize;
     private Vector2 _pointer;
@@ -252,6 +255,12 @@ public sealed class NerdcraftGame : IAsyncDisposable
     public bool IsPaused { get; private set; }
 
     /// <summary>
+    /// True while the player is typing in the chat box. The host should release the cursor then, as for <see cref="IsPaused"/>.
+    /// The world keeps running, but the player and the interactor get no input.
+    /// </summary>
+    public bool IsChatOpen => _chat.IsOpen;
+
+    /// <summary>
     /// The settings in effect, which the settings menu changes. The host must apply <see cref="GameSettings.VSync"/>,
     /// <see cref="GameSettings.MaxFps"/> and <see cref="GameSettings.Mipmaps"/> when they change. A new
     /// <see cref="GameSettings.WorkerCount"/> takes effect only in a new game.
@@ -290,13 +299,20 @@ public sealed class NerdcraftGame : IAsyncDisposable
     /// <see cref="InputState.Place"/> change the targeted block and the hotbar keys change the selected slot; a button held
     /// when the menu closes does nothing until released. Look input is ignored on the frame the menu closes and the two after it,
     /// because the host re-captures the cursor then and the pointer jumps.
+    /// <see cref="InputState.OpenChat"/> or <see cref="InputState.OpenCommand"/> opens the chat box unless a menu is open. While it
+    /// is open (<see cref="IsChatOpen"/>) only <see cref="InputState.TypedText"/>, <see cref="InputState.Backspace"/> and
+    /// <see cref="InputState.Submit"/> are used: the player and the targeting get no input, nothing toggles,
+    /// <see cref="InputState.TogglePause"/> closes the box instead of pausing, and the world keeps running. The frame that opens
+    /// the box ignores <see cref="InputState.TypedText"/>, so the key that opened it is not typed. Submitting sends the line: one that
+    /// starts with a slash runs a command, any other becomes the player's chat message. Look input is ignored for three frames
+    /// after the box closes, as after a menu.
     /// </param>
     /// <param name="deltaSeconds">
     /// Simulation time since the previous frame, in seconds. The host may clamp it so a hitch does not fling the camera.
     /// Also advances the world's clock, which stands still while a menu is open.
     /// </param>
     /// <param name="uiDeltaSeconds">
-    /// Real time since the previous frame, in seconds, before any clamp. Drives HUD timers such as the hotbar hover text and the
+    /// Real time since the previous frame, in seconds, before any clamp. Drives HUD timers such as the hotbar hover text, the fading of chat lines and the
     /// autosave interval, so they keep real time while paused or when <paramref name="deltaSeconds"/> is clamped. A host that always
     /// passes 0 never autosaves.
     /// </param>
@@ -322,6 +338,9 @@ public sealed class NerdcraftGame : IAsyncDisposable
         {
             _previousFrame = 0;
         }
+
+        _chat.Advance(uiDeltaSeconds);
+        input = UpdateChat(input);
 
         if (input.ToggleDebug)
         {
@@ -390,6 +409,87 @@ public sealed class NerdcraftGame : IAsyncDisposable
         StreamingMetrics.RecordElapsed(UpdateTime, started);
     }
 
+    // Opens, edits and closes the chat box. Returns the input the rest of the frame sees: on a frame that starts or ends with the
+    // box open, only the pointer and screen size remain, so typing does not also move the player or toggle anything.
+    private InputState UpdateChat(InputState input)
+    {
+        if (_chat.IsOpen)
+        {
+            bool closed = false;
+            if (input.TogglePause)
+            {
+                _chat.Close();
+                closed = true;
+            }
+            else if (_chat.Update(input) is { } line)
+            {
+                SubmitChatLine(line);
+                closed = true;
+            }
+
+            InputState filtered = WithoutGameplay(input);
+            if (!closed)
+            {
+                return filtered;
+            }
+
+            // A button still held when the box closes must reach the interactor as held: with it cleared, the frame would count as
+            // a release and lift the guard that IgnoreInputFromMenu sets, so the block under the cursor would break.
+            IgnoreInputFromMenu();
+            return filtered with { Break = input.Break, Place = input.Place };
+        }
+
+        if (!IsPaused && (input.OpenChat || input.OpenCommand))
+        {
+            _chat.Open(input.OpenCommand ? "/" : string.Empty);
+            _player.ClearPendingInput(); // A fly, noclip or jump request still waiting for a tick must not act while typing.
+            return WithoutGameplay(input);
+        }
+
+        return input;
+    }
+
+    private static InputState WithoutGameplay(InputState input) => input with
+    {
+        Move = Vector2.Zero,
+        LookDelta = Vector2.Zero,
+        Jump = false,
+        Sneak = false,
+        ToggleDebug = false,
+        ToggleFly = false,
+        ToggleNoclip = false,
+        TogglePause = false,
+        Click = false,
+        Break = false,
+        Place = false,
+        SelectSlot = null,
+        HotbarScroll = 0,
+    };
+
+    private void SubmitChatLine(string line)
+    {
+        string text = line.Trim();
+        if (text.Length == 0)
+        {
+            return;
+        }
+
+        if (text[0] == '/')
+        {
+            CommandContext context = new(_settings.Username, _interactor.Inventory, _player, _settings.Bounds, _time);
+            CommandResult result = CommandProcessor.Execute(text, context);
+            _time = context.Time;
+            foreach (string message in result.Lines)
+            {
+                _chat.AddMessage(message, result.Success ? ChatMessageKind.Info : ChatMessageKind.Error);
+            }
+        }
+        else
+        {
+            _chat.AddMessage($"<{_settings.Username}> {text}", ChatMessageKind.Player);
+        }
+    }
+
     private void AdvanceClock(float deltaSeconds)
     {
         _tickLeftover += deltaSeconds * (double)PlayerMovement.TicksPerSecond;
@@ -422,7 +522,7 @@ public sealed class NerdcraftGame : IAsyncDisposable
         }
 
         renderer.EndFrame(
-            Hud.Layout(_screenSize, _interactor.Inventory, crosshair: !IsPaused, _interactor.HoverText, _interactor.HoverTimer),
+            Hud.Layout(_screenSize, _interactor.Inventory, crosshair: !IsPaused, _interactor.HoverText, _interactor.HoverTimer, ChatLayout.Create(_chat)),
             _showDebug ? new DebugOverlay(_player.EyePosition, stats, targetName) : null,
             CurrentMenu());
         StreamingMetrics.RecordElapsed(DrawTime, drawStarted);

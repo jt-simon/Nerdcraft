@@ -22,6 +22,9 @@ namespace Nerdcraft.Application.Input;
 /// <param name="ScreenSize">Window size in the same pixel space as <paramref name="Pointer"/>; used only to lay out menus. Hosts must fill it, or the pause menu cannot be clicked.</param>
 /// <param name="TypedText">Characters typed this frame, in order, following the keyboard layout, or <see langword="null"/> for none; used only by text fields.</param>
 /// <param name="Backspace">True on a frame the Backspace key was pressed, or repeated by being held; used only by text fields.</param>
+/// <param name="OpenChat">True only on the frame the control that opens the chat box was pressed.</param>
+/// <param name="OpenCommand">True only on the frame the control that opens the chat box with a slash already typed was pressed.</param>
+/// <param name="Submit">True only on the frame the Enter key was pressed; sends the line in the chat box.</param>
 public readonly record struct InputState(
     Vector2 Move,
     Vector2 LookDelta,
@@ -39,4 +42,7 @@ public readonly record struct InputState(
     int? SelectSlot = null,
     int HotbarScroll = 0,
     string? TypedText = null,
-    bool Backspace = false);
+    bool Backspace = false,
+    bool OpenChat = false,
+    bool OpenCommand = false,
+    bool Submit = false);

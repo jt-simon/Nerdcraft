@@ -29,7 +29,7 @@ public sealed class JsonSettingsStore(string path) : ISettingsStore
             nameof(GameSettings.MouseSensitivity), nameof(GameSettings.VSync), nameof(GameSettings.MaxFps),
             nameof(GameSettings.Mipmaps), nameof(GameSettings.InvertMouseY), nameof(GameSettings.WorkerCount), nameof(GameSettings.MaxUploadsPerFrame),
             nameof(GameSettings.MaxChunkInstallsPerFrame), nameof(GameSettings.MaxMeshRequestsPerFrame),
-            nameof(GameSettings.AutosaveSeconds),
+            nameof(GameSettings.AutosaveSeconds), nameof(GameSettings.Username),
         }.Select(Name),
         StringComparer.Ordinal);
 
@@ -171,6 +171,7 @@ public sealed class JsonSettingsStore(string path) : ISettingsStore
             WriteChanged(writer, nameof(GameSettings.MaxChunkInstallsPerFrame), settings.MaxChunkInstallsPerFrame, standard.MaxChunkInstallsPerFrame);
             WriteChanged(writer, nameof(GameSettings.MaxMeshRequestsPerFrame), settings.MaxMeshRequestsPerFrame, standard.MaxMeshRequestsPerFrame);
             WriteChanged(writer, nameof(GameSettings.AutosaveSeconds), settings.AutosaveSeconds, standard.AutosaveSeconds);
+            WriteChanged(writer, nameof(GameSettings.Username), settings.Username, standard.Username);
             writer.WriteEndObject();
         }
 
@@ -190,6 +191,14 @@ public sealed class JsonSettingsStore(string path) : ISettingsStore
         if (value != standard)
         {
             writer.WriteNumber(Name(setting), value);
+        }
+    }
+
+    private static void WriteChanged(Utf8JsonWriter writer, string setting, string value, string standard)
+    {
+        if (value != standard)
+        {
+            writer.WriteString(Name(setting), value);
         }
     }
 
@@ -220,6 +229,7 @@ public sealed class JsonSettingsStore(string path) : ISettingsStore
             MaxChunkInstallsPerFrame = ReadInt(root, nameof(GameSettings.MaxChunkInstallsPerFrame), defaults.MaxChunkInstallsPerFrame, problems),
             MaxMeshRequestsPerFrame = ReadInt(root, nameof(GameSettings.MaxMeshRequestsPerFrame), defaults.MaxMeshRequestsPerFrame, problems),
             AutosaveSeconds = ReadFloat(root, nameof(GameSettings.AutosaveSeconds), defaults.AutosaveSeconds, problems),
+            Username = ReadString(root, nameof(GameSettings.Username), defaults.Username, problems),
         };
 
         ReportUnknown(root, problems);
@@ -283,6 +293,22 @@ public sealed class JsonSettingsStore(string path) : ISettingsStore
         }
 
         problems.Add($"{path}: '{Name(setting)}' must be a finite number, using the default.");
+        return fallback;
+    }
+
+    private string ReadString(JsonElement root, string setting, string fallback, List<string> problems)
+    {
+        if (!root.TryGetProperty(Name(setting), out JsonElement element))
+        {
+            return fallback;
+        }
+
+        if (element.ValueKind == JsonValueKind.String && element.GetString() is { } value)
+        {
+            return value;
+        }
+
+        problems.Add($"{path}: '{Name(setting)}' must be text, using the default.");
         return fallback;
     }
 

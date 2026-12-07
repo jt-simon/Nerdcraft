@@ -82,4 +82,38 @@ public class InventoryTests
 
         Assert.Equal(expected, inventory.SelectedSlot);
     }
+
+    [Fact]
+    public void Add_MoreThanFits_ReturnsRemainder()
+    {
+        Inventory inventory = new();
+        inventory.Add(BlockTypes.Dirt, 8 * Inventory.MaxStack);
+
+        int left = inventory.Add(BlockTypes.Stone, 100);
+
+        Assert.Equal(100 - Inventory.MaxStack, left);
+        Assert.Equal(new ItemStack(BlockTypes.Stone, Inventory.MaxStack), inventory.GetSlot(8));
+    }
+
+    [Fact]
+    public void Add_ExistingPartialStack_TopsItUpFirst()
+    {
+        Inventory inventory = new();
+        inventory.SetSlot(2, new ItemStack(BlockTypes.Sand, 60));
+
+        int left = inventory.Add(BlockTypes.Sand, 10);
+
+        Assert.Equal(0, left);
+        Assert.Equal(new ItemStack(BlockTypes.Sand, Inventory.MaxStack), inventory.GetSlot(2));
+        Assert.Equal(new ItemStack(BlockTypes.Sand, 6), inventory.GetSlot(0));
+    }
+
+    [Fact]
+    public void Add_Air_AddsNothing()
+    {
+        Inventory inventory = new();
+
+        Assert.Equal(5, inventory.Add(BlockId.Air, 5));
+        Assert.True(inventory.GetSlot(0).IsEmpty);
+    }
 }

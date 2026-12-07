@@ -164,4 +164,27 @@ public static class BlockPalette
 
         return null;
     }
+
+    /// <summary>
+    /// Finds the block whose <see cref="GetDisplayName"/> is <paramref name="name"/>, ignoring case, with an underscore standing
+    /// for a space (<c>stone</c>, <c>Grass</c>).
+    /// </summary>
+    /// <param name="name">The name as typed.</param>
+    /// <param name="block">The block found; air when none was.</param>
+    /// <returns>False when no block has that name.</returns>
+    public static bool TryFindBlock(string name, out BlockId block)
+    {
+        string wanted = name.Replace('_', ' ');
+        foreach (BlockId candidate in BlockTypes.All)
+        {
+            if (string.Equals(GetDisplayName(candidate), wanted, StringComparison.OrdinalIgnoreCase))
+            {
+                block = candidate;
+                return true;
+            }
+        }
+
+        block = BlockId.Air;
+        return false;
+    }
 }

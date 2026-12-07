@@ -177,6 +177,17 @@ public sealed class LocalPlayer
     }
 
     /// <summary>
+    /// Moves the player at once, without interpolating from where they were. Velocity is cleared and the look direction is kept.
+    /// Like at the start of a game, the player then holds still until the chunk holding their feet has loaded.
+    /// </summary>
+    /// <param name="feet">The new position of the player's feet. The caller checks it against the world's bounds.</param>
+    public void Teleport(Vector3 feet)
+    {
+        _current = _current with { Position = feet, Velocity = Vector3.Zero, OnGround = false };
+        _previous = _current;
+    }
+
+    /// <summary>
     /// Forgets held keys, the double-tap timer and any request still waiting for a tick, so input from before a pause can't act
     /// after it. Look direction and position are kept.
     /// </summary>

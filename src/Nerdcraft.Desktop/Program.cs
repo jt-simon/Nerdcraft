@@ -124,7 +124,7 @@ try
         {
             // Clamp so a hitch (window drag, debugger) doesn't fling the camera. HUD timers still get the uncapped frame time.
             game.Update(RaylibInput.Read(), Math.Min(window.FrameSeconds, 0.1f), window.FrameSeconds);
-            window.Update(captureCursor: !game.IsPaused);
+            window.Update(captureCursor: !game.IsPaused && !game.IsChatOpen);
 
             // The settings menu can change what the window and renderer were created with.
             if (!ReferenceEquals(applied, game.Settings))

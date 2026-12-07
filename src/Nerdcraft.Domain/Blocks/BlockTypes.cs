@@ -35,6 +35,9 @@ public static class BlockTypes
     /// <summary>Water that fills the terrain below sea level; the only translucent block.</summary>
     public static readonly BlockId Water = new(8);
 
+    /// <summary>Every block type except air, in id order. Add a new block type here too.</summary>
+    public static readonly IReadOnlyList<BlockId> All = [Stone, Dirt, Grass, Bedrock, Sand, Gravel, Snow, Water];
+
     /// <summary>True when entities cannot pass through <paramref name="block"/>: every block except air and <see cref="Water"/>.</summary>
     public static bool IsSolid(BlockId block) => !block.IsAir && block != Water;
 
