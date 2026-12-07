@@ -75,8 +75,8 @@ and opacity. Renderers draw the resulting `HudView`.
 
 The chat box (`ChatBox`, with `ChatLayout` choosing the lines to show) is Application state. The adapter reports the keys that
 open it and send its line (`InputState.OpenChat`, `OpenCommand`, `Submit`); `TextField.Edit` applies typing, as for the world
-selection fields. While it is open `NerdcraftGame.Update` strips every gameplay field from the input, so the player stands still
-and nothing toggles, but the world keeps running; Esc closes it instead of pausing. The host releases the cursor while
+selection fields. While it is open `NerdcraftGame.Update` strips every gameplay field from the input, so the player gets no input
+and nothing toggles, but the world (gravity, momentum, the clock) keeps running; Esc closes it instead of pausing. The host releases the cursor while
 `NerdcraftGame.IsChatOpen`, as it does while paused. A line starting with `/` goes to `CommandProcessor.Execute`, which reads and
 changes only the `CommandContext` it is given (the username, hotbar, player, world bounds and clock; a command that sets the time changes the context's copy, which `NerdcraftGame` writes back) and returns the lines to show, so commands need no
 renderer, store or thread. `BlockTypes.All` lists the blocks a command can name.

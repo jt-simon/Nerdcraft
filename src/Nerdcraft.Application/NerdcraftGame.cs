@@ -415,23 +415,34 @@ public sealed class NerdcraftGame : IAsyncDisposable
     {
         if (_chat.IsOpen)
         {
+            bool closed = false;
             if (input.TogglePause)
             {
                 _chat.Close();
-                IgnoreInputFromMenu();
+                closed = true;
             }
             else if (_chat.Update(input) is { } line)
             {
                 SubmitChatLine(line);
-                IgnoreInputFromMenu();
+                closed = true;
             }
 
-            return WithoutGameplay(input);
+            InputState filtered = WithoutGameplay(input);
+            if (!closed)
+            {
+                return filtered;
+            }
+
+            // A button still held when the box closes must reach the interactor as held: with it cleared, the frame would count as
+            // a release and lift the guard that IgnoreInputFromMenu sets, so the block under the cursor would break.
+            IgnoreInputFromMenu();
+            return filtered with { Break = input.Break, Place = input.Place };
         }
 
         if (!IsPaused && (input.OpenChat || input.OpenCommand))
         {
             _chat.Open(input.OpenCommand ? "/" : string.Empty);
+            _player.ClearPendingInput(); // A fly, noclip or jump request still waiting for a tick must not act while typing.
             return WithoutGameplay(input);
         }
 

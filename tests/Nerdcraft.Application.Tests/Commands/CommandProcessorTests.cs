@@ -201,6 +201,8 @@ public class CommandProcessorTests
     [InlineData("/tp 0 16 0")]
     [InlineData("/tp 0 -1 0")]
     [InlineData("/tp 99999999 5 0")]
+    [InlineData("/tp 100001 5 0")]
+    [InlineData("/tp 0 5 -100001")]
     [InlineData("/tp ~ ~100 ~")]
     public void Tp_OutsideTheWorld_FailsAndStaysPut(string line)
     {
@@ -208,6 +210,15 @@ public class CommandProcessorTests
 
         Assert.False(result.Success);
         Assert.Equal(new Vector3(1.5f, 1f, 8.5f), _player.State.Position);
+    }
+
+    [Fact]
+    public void Tp_AtTheHorizontalLimit_Succeeds()
+    {
+        CommandResult result = Run("/tp 100000 5 -100000");
+
+        Assert.True(result.Success);
+        Assert.Equal(new Vector3(100000f, 5f, -100000f), _player.State.Position);
     }
 
     [Theory]

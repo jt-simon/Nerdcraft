@@ -6,9 +6,9 @@ namespace Nerdcraft.Application.Ui;
 public static class TextField
 {
     /// <summary>
-    /// Applies one frame of typing to <paramref name="text"/>: Backspace first, then each typed character is appended while the
-    /// text is shorter than <paramref name="maxLength"/>. Control characters and surrogates are left out, so Backspace never
-    /// splits a surrogate pair.
+    /// Applies one frame of typing to <paramref name="text"/>: Backspace first, which removes the last character, or both halves
+    /// of a surrogate pair that ends the text; then each typed character is appended while the text is shorter than
+    /// <paramref name="maxLength"/>. Control characters and surrogates are not appended.
     /// </summary>
     /// <param name="text">The text before this frame.</param>
     /// <param name="typed">The characters typed this frame (<see cref="Input.InputState.TypedText"/>), or <see langword="null"/>.</param>
@@ -19,7 +19,7 @@ public static class TextField
     {
         if (backspace && text.Length > 0)
         {
-            text = text[..^1];
+            text = text.Length >= 2 && char.IsHighSurrogate(text[^2]) && char.IsLowSurrogate(text[^1]) ? text[..^2] : text[..^1];
         }
 
         foreach (char character in typed ?? string.Empty)

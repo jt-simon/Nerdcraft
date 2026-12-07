@@ -827,6 +827,47 @@ public class NerdcraftGameTests
     }
 
     [Fact]
+    public void Update_ChatClosedWhileBreakHeld_DoesNotBreakUntilPressedAgain()
+    {
+        VoxelWorld world = new();
+        GameSettings settings = new() { RenderDistance = 1, Bounds = new WorldBounds(0, Chunk.Size - 1), MaxUploadsPerFrame = 100 };
+        NerdcraftGame game = new(settings, new InlineChunkWorkQueue(new HalfSlabGenerator(), new CulledChunkMesher()), world, spawnHeight: 8f);
+        FakeRenderer renderer = new();
+        RenderFrames(game, renderer, LookDown);
+        Vector3 min = renderer.Outlines[^1].Min;
+        BlockPosition target = new((int)MathF.Round(min.X), (int)MathF.Round(min.Y), (int)MathF.Round(min.Z));
+        InputState held = new(Vector2.Zero, Vector2.Zero, false, false, Break: true, ScreenSize: Screen);
+
+        game.Update(OpenChat, 0.016f);
+        game.Update(held with { TogglePause = true }, 0.016f); // Esc closes the box with the button still down.
+        game.Update(held, 0.016f);
+
+        Assert.Equal(BlockTypes.Stone, world.GetBlock(target));
+
+        game.Update(held with { Break = false }, 0.016f);
+        game.Update(held, 0.016f);
+
+        Assert.Equal(BlockId.Air, world.GetBlock(target));
+    }
+
+    [Fact]
+    public void Update_FlyPressedJustBeforeChatOpens_DoesNotFlyWhileChatIsOpen()
+    {
+        (NerdcraftGame game, FakeRenderer renderer) = CreateDebugTestGame();
+        game.Update(ToggleDebug, 0f);
+        game.Update(new InputState(Vector2.Zero, Vector2.Zero, false, false, ToggleFly: true), 0f); // No tick yet, so the request waits.
+        game.Update(OpenChat, 0f);
+
+        for (int i = 0; i < 10; i++)
+        {
+            game.Update(new InputState(Vector2.Zero, Vector2.Zero, false, false, ScreenSize: Screen), 0.05f);
+        }
+
+        game.Render(renderer);
+        Assert.True(renderer.DebugOverlays[^1]!.Value.CameraPosition.Y < 101.6f); // Falling, not hovering at the spawn height.
+    }
+
+    [Fact]
     public void IgnoreInputFromMenu_FirstFrames_IgnoreLookWhileCursorRecaptures()
     {
         (NerdcraftGame game, FakeRenderer renderer) = CreateDebugTestGame();

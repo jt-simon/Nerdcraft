@@ -14,7 +14,7 @@ namespace Nerdcraft.Application.Commands;
 public static class CommandProcessor
 {
     private const int MaxGiveCount = Inventory.SlotCount * Inventory.MaxStack;
-    private const float MaxHorizontalBlocks = 10_000_000f; // Far enough that a float still resolves a block.
+    private const float MaxHorizontalBlocks = 100_000f; // A float there still resolves 0.01 of a block, finer than a ledge step (0.05).
 
     private static readonly Command[] Commands =
     [
