@@ -8,6 +8,12 @@ contain breaking changes.
 
 ## [Unreleased]
 
+### Added
+
+- A chat box. Press T, or / to start with a slash typed, to type a line; Enter sends it and Esc closes the box without sending. Sent lines appear at the bottom left as `<name> text`, with your username, and fade after 10 seconds; the box shows the last 10 lines while it is open. The world keeps running while you type, but you stand still. Lines that start with `/` are commands (see below). `InputState` takes optional `OpenChat`, `OpenCommand` and `Submit` values, `HudView` and `Hud.Layout` an optional chat, and `NerdcraftGame.IsChatOpen` tells the host to release the cursor. `ChatBox`, `ChatLayout`, `ChatView`, `ChatMessage` and `ChatMessageKind` (Application) and `TextField` (shared with the world selection fields) are new.
+- Slash commands, typed in the chat box. `/give [player] <block> [count]` puts blocks in your hotbar: `/give stone 64`, or `/give Player dirt 10` with your own username (the name is only checked, since the game is single-player). Block names are those shown on hover, in any case, with `_` for a space; the count is 1 by default and at most 576, and what does not fit in the hotbar is reported, not lost silently. `/clear [slot]` empties the hotbar, or one slot from 1 to 9. `/tp <x> <y> <z>` teleports you; each coordinate is a number, or `~` for your own or `~5` for five blocks from it, Y must be inside the world, and a place inside solid ground is not checked, so use flight. You hold still until the chunk there has loaded. `/time set <day|noon|night|midnight|0 to 23999>` sets the time of day and keeps the day count; the world remembers it. `/help` lists the commands. `CommandProcessor`, `CommandContext` and `CommandResult` (Application), `Inventory.Add`, `LocalPlayer.Teleport`, `WorldTime.AtTickOfDay` and its `Day`, `Noon`, `Night` and `Midnight` ticks, `BlockTypes.All` (Domain: every block type but air, to be extended with each new block) and `BlockPalette.TryFindBlock` are new.
+- A username setting, `Username` in `settings.json`, which defaults to `Player`. It is 3 to 16 letters, digits or underscores, and a value that is not usable falls back to the default and is reported on standard error. It is the same in every world and does not change how your player is saved. Commands will use it. `GameSettings.Username` and `PlayerNames` (Application) hold it and its rules.
+
 ### Changed
 
 - Saved chunks now use .NET 11's built-in Zstandard compression. Existing worlds open without conversion.

@@ -100,6 +100,45 @@ public sealed class Inventory
         return false;
     }
 
+    /// <summary>
+    /// Adds <paramref name="count"/> blocks the way <see cref="TryAdd"/> adds one: matching stacks with room are topped up first,
+    /// then empty slots are filled, each up to <see cref="MaxStack"/>. What does not fit is not added.
+    /// </summary>
+    /// <param name="block">The block to add; air adds nothing.</param>
+    /// <param name="count">How many to add; 0 adds nothing.</param>
+    /// <returns>How many blocks did not fit; all of <paramref name="count"/> for air.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="count"/> is negative.</exception>
+    public int Add(BlockId block, int count)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(count);
+        if (block.IsAir)
+        {
+            return count;
+        }
+
+        for (int i = 0; i < SlotCount && count > 0; i++)
+        {
+            if (!_slots[i].IsEmpty && _slots[i].Block == block && _slots[i].Count < MaxStack)
+            {
+                int moved = Math.Min(count, MaxStack - _slots[i].Count);
+                _slots[i] = new ItemStack(block, _slots[i].Count + moved);
+                count -= moved;
+            }
+        }
+
+        for (int i = 0; i < SlotCount && count > 0; i++)
+        {
+            if (_slots[i].IsEmpty)
+            {
+                int moved = Math.Min(count, MaxStack);
+                _slots[i] = new ItemStack(block, moved);
+                count -= moved;
+            }
+        }
+
+        return count;
+    }
+
     /// <summary>Removes one block from <paramref name="slot"/>.</summary>
     /// <param name="slot">The slot to take from.</param>
     /// <param name="block">The block taken; air when nothing was.</param>

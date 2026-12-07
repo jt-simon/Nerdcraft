@@ -83,6 +83,7 @@ public sealed class JsonSettingsStoreTests : IDisposable
             MaxChunkInstallsPerFrame = 11,
             MaxMeshRequestsPerFrame = 13,
             AutosaveSeconds = 17.5f,
+            Username = "Steve_2",
             Seed = 42,
             Bounds = new WorldBounds(-16, 31),
         };
@@ -123,6 +124,21 @@ public sealed class JsonSettingsStoreTests : IDisposable
             result.Problems,
             problem => Assert.Contains("renderDistance", problem),
             problem => Assert.Contains("fovYDegrees", problem));
+    }
+
+    [Theory]
+    [InlineData("""{ "username": "ab" }""")]
+    [InlineData("""{ "username": "has space" }""")]
+    [InlineData("""{ "username": 7 }""")]
+    public async Task LoadAsync_InvalidUsername_KeepsDefaultAndReportsIt(string content)
+    {
+        await WriteFileAsync(content);
+        GameSettings defaults = new();
+
+        SettingsLoadResult result = await new JsonSettingsStore(SettingsPath).LoadAsync(defaults, Token);
+
+        Assert.Equal(defaults, result.Settings);
+        Assert.Contains("username", Assert.Single(result.Problems));
     }
 
     [Fact]

@@ -248,21 +248,7 @@ public sealed class WorldSelect : IAsyncDisposable
 
         bool isName = _model.Focus == WorldSelectField.Name;
         string text = isName ? _model.Name : _model.Seed;
-        if (backspace && text.Length > 0)
-        {
-            text = text[..^1];
-        }
-
-        int limit = isName ? WorldNames.MaxLength : MaxSeedLength;
-        foreach (char character in typed ?? string.Empty)
-        {
-            // Surrogates are left out so Backspace never splits a pair.
-            if (text.Length < limit && !char.IsControl(character) && !char.IsSurrogate(character))
-            {
-                text += character;
-            }
-        }
-
+        text = TextField.Edit(text, typed, backspace, isName ? WorldNames.MaxLength : MaxSeedLength);
         _model = isName ? _model with { Name = text } : _model with { Seed = text };
     }
 

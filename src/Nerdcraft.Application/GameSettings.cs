@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+using Nerdcraft.Application.Player;
 using Nerdcraft.Domain.World;
 
 namespace Nerdcraft.Application;
@@ -35,6 +36,8 @@ public sealed record GameSettings
             "Mouse sensitivity must be greater than 0 and at most 10.", (s, d) => s with { MouseSensitivity = d.MouseSensitivity }),
         new(nameof(MaxFps), s => s.MaxFps is >= 0 and <= 1000, s => s.MaxFps,
             "The frame rate cap must be from 0 to 1000.", (s, d) => s with { MaxFps = d.MaxFps }),
+        new(nameof(Username), s => s.Username is not null && PlayerNames.IsValid(s.Username), s => s.Username ?? string.Empty,
+            "The username must be 3 to 16 letters, digits or underscores.", (s, d) => s with { Username = d.Username }),
     ];
 
     /// <summary>Horizontal radius, in chunks, kept loaded around the camera. Also controls the distance fog range. From 0 to 32.</summary>
@@ -102,6 +105,12 @@ public sealed record GameSettings
     /// startup and when <see cref="NerdcraftGame.Settings"/> changes.
     /// </summary>
     public bool Mipmaps { get; init; } = true;
+
+    /// <summary>
+    /// The player's name, which commands use to address them. From 3 to 16 characters, each an ASCII letter, an ASCII digit or an
+    /// underscore (see <see cref="PlayerNames.IsValid"/>). The same in every world; it does not change how the player is saved.
+    /// </summary>
+    public string Username { get; init; } = "Player";
 
     /// <summary>
     /// Returns a copy of these settings in which every out-of-range value is replaced by the value from

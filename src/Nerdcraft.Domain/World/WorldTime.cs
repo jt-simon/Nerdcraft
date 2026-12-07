@@ -12,6 +12,18 @@ public readonly record struct WorldTime(long Ticks)
     /// <summary>Ticks in one day and night; 20 minutes at <see cref="Entities.PlayerMovement.TicksPerSecond"/>.</summary>
     public const long TicksPerDay = 24000;
 
+    /// <summary>Tick of the day for "day": shortly after sunrise, as in a new world.</summary>
+    public const long Day = 1000;
+
+    /// <summary>Tick of the day for noon, when the sun is highest.</summary>
+    public const long Noon = 6000;
+
+    /// <summary>Tick of the day for "night": well after sunset, with the sky dark and the stars out.</summary>
+    public const long Night = 14000;
+
+    /// <summary>Tick of the day for midnight, when the sun is lowest.</summary>
+    public const long Midnight = 18000;
+
     /// <summary>When a new world starts: shortly after sunrise.</summary>
     public static WorldTime NewWorld => new(1000);
 
@@ -21,4 +33,15 @@ public readonly record struct WorldTime(long Ticks)
     /// <summary>The time <paramref name="ticks"/> later.</summary>
     /// <param name="ticks">How many ticks pass.</param>
     public WorldTime Advance(long ticks) => new(Ticks + ticks);
+
+    /// <summary>The time at <paramref name="tickOfDay"/> on the same day as this one, so setting the time of day keeps the day count.</summary>
+    /// <param name="tickOfDay">Ticks since that day's sunrise, from 0 up to but not including <see cref="TicksPerDay"/>.</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="tickOfDay"/> is outside that range.</exception>
+    public WorldTime AtTickOfDay(long tickOfDay)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(tickOfDay);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(tickOfDay, TicksPerDay);
+        long startOfDay = Ticks - (((Ticks % TicksPerDay) + TicksPerDay) % TicksPerDay);
+        return new WorldTime(startOfDay + tickOfDay);
+    }
 }

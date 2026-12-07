@@ -25,6 +25,24 @@ public class LocalPlayerTests
     }
 
     [Fact]
+    public void Teleport_WhileFalling_MovesAtOnceAndClearsVelocity()
+    {
+        LocalPlayer player = CreatePlayer();
+        player.Teleport(new Vector3(8.5f, 12f, 8.5f));
+        for (int i = 0; i < 4; i++)
+        {
+            player.Update(Idle, Frame); // Falls, so it has velocity.
+        }
+
+        Vector3 target = new(3.5f, 14f, 3.5f);
+        player.Teleport(target);
+
+        Assert.Equal(target, player.State.Position);
+        Assert.Equal(Vector3.Zero, player.State.Velocity);
+        Assert.Equal(player.State.EyePosition, player.EyePosition); // No interpolation from the old place.
+    }
+
+    [Fact]
     public void Update_DoubleTapForward_Sprints()
     {
         LocalPlayer player = CreatePlayer();

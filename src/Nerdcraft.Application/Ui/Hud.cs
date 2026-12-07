@@ -2,6 +2,7 @@
 
 using System.Numerics;
 
+using Nerdcraft.Application.Chat;
 using Nerdcraft.Application.Meshing;
 using Nerdcraft.Application.Rendering;
 using Nerdcraft.Domain.Items;
@@ -20,7 +21,9 @@ public readonly record struct HotbarSlotView(UiRect Bounds, string? Icon, int Co
 /// <param name="Hotbar">The hotbar slots, left to right.</param>
 /// <param name="HoverText">Text to show above the selected slot, or <see langword="null"/> for none. Always <see langword="null"/> when <paramref name="HoverOpacity"/> is 0.</param>
 /// <param name="HoverOpacity">Opacity for the hover text in [0, 1]; 0 means hidden. Always 0 when <paramref name="HoverText"/> is <see langword="null"/>.</param>
-public readonly record struct HudView(bool Crosshair, IReadOnlyList<HotbarSlotView> Hotbar, string? HoverText, float HoverOpacity);
+/// <param name="Chat">The chat to draw at the bottom left, or <see langword="null"/> for none.</param>
+public readonly record struct HudView(
+    bool Crosshair, IReadOnlyList<HotbarSlotView> Hotbar, string? HoverText, float HoverOpacity, ChatView? Chat = null);
 
 /// <summary>Layout of the heads-up display. Pure arithmetic, so every renderer shows the same HUD.</summary>
 public static class Hud
@@ -62,7 +65,9 @@ public static class Hud
     /// <param name="crosshair">Whether the crosshair is drawn.</param>
     /// <param name="hoverText">Text to show above the selected slot, or <see langword="null"/> for none.</param>
     /// <param name="hoverTimer">Seconds remaining for the hover text; controls fade-out.</param>
-    public static HudView Layout(Vector2 screenSize, Inventory inventory, bool crosshair, string? hoverText = null, float hoverTimer = 0f)
+    /// <param name="chat">The chat to show, or <see langword="null"/> for none.</param>
+    public static HudView Layout(
+        Vector2 screenSize, Inventory inventory, bool crosshair, string? hoverText = null, float hoverTimer = 0f, ChatView? chat = null)
     {
         float totalWidth = (Inventory.SlotCount * SlotSize) + ((Inventory.SlotCount - 1) * Gap);
 
@@ -83,6 +88,6 @@ public static class Hud
         }
 
         float hoverOpacity = hoverText is null ? 0f : ComputeHoverOpacity(hoverTimer);
-        return new HudView(crosshair, slots, hoverOpacity > 0f ? hoverText : null, hoverOpacity);
+        return new HudView(crosshair, slots, hoverOpacity > 0f ? hoverText : null, hoverOpacity, chat);
     }
 }
