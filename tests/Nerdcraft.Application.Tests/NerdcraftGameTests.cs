@@ -15,6 +15,7 @@ using Nerdcraft.Domain.Blocks;
 using Nerdcraft.Domain.Items;
 using Nerdcraft.Domain.Physics;
 using Nerdcraft.Domain.World;
+using Nerdcraft.Domain.World.Generation;
 
 namespace Nerdcraft.Application.Tests;
 
@@ -692,6 +693,37 @@ public class NerdcraftGameTests
         game.Render(renderer);
 
         Assert.Null(Assert.IsType<DebugOverlay>(renderer.DebugOverlays[^1]).TargetBlock);
+    }
+
+    [Fact]
+    public void Render_CustomWorkQueueWithoutBiomes_OmitsBiome()
+    {
+        (NerdcraftGame game, FakeRenderer renderer) = CreateTargetingGame();
+        game.Update(ToggleDebug, 0f);
+
+        game.Render(renderer);
+
+        Assert.Null(Assert.IsType<DebugOverlay>(renderer.DebugOverlays[^1]).Biome);
+    }
+
+    [Fact]
+    public async Task Render_CustomBiomeSamplerAtNegativeCoordinates_ShowsBiomeForFlooredPosition()
+    {
+        const int Seed = 43;
+        InMemoryPlayerStore players = new();
+        players.Save(NerdcraftGame.LocalPlayerId, FlyingPlayer(new Vector3(-0.25f, 80f, -40.5f)));
+        await using NerdcraftGame game = new(
+            new GameSettings { Seed = 42, RenderDistance = 0, Bounds = TestWorlds.OneRow },
+            new InlineChunkWorkQueue(new HalfSlabGenerator(), new CulledChunkMesher()), new VoxelWorld(),
+            playerStore: players, biomeSampler: new BiomeSampler(Seed));
+        FakeRenderer renderer = new();
+        game.Update(ToggleDebug, 0f);
+
+        game.Render(renderer);
+
+        DebugOverlay overlay = Assert.IsType<DebugOverlay>(renderer.DebugOverlays[^1]);
+        Assert.Equal((-0.25f, -40.5f), (overlay.CameraPosition.X, overlay.CameraPosition.Z));
+        Assert.Equal(new BiomeSampler(Seed).Sample(-1, -41), overlay.Biome);
     }
 
     [Fact]

@@ -69,8 +69,8 @@ public interface IRenderer
     /// When <see langword="null"/>, draws no HUD.
     /// </param>
     /// <param name="debug">
-    /// When set, draws the debug overlay (FPS, the camera position and the draw statistics); when
-    /// <see langword="null"/>, draws no overlay.
+    /// When set, draws FPS, the camera position, and draw statistics. Includes the targeted block name and the regional biome,
+    /// temperature, and moisture when supplied. When <see langword="null"/>, draws no overlay.
     /// </param>
     /// <param name="menu">
     /// When set, draws a menu last, over the scene and the overlay: the scene darkened by <see cref="MenuView.DimAlpha"/>, then each
