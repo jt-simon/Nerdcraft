@@ -3,6 +3,7 @@
 using System.Numerics;
 
 using Nerdcraft.Application.Streaming;
+using Nerdcraft.Domain.World.Generation;
 
 namespace Nerdcraft.Application.Rendering;
 
@@ -13,4 +14,8 @@ namespace Nerdcraft.Application.Rendering;
 /// Display name of the block the crosshair targets (see <see cref="Player.LocalPlayer.Target"/>), or <see langword="null"/> when
 /// nothing is targeted, the game is paused, or the block has no name.
 /// </param>
-public readonly record struct DebugOverlay(Vector3 CameraPosition, DrawStats Stats, string? TargetBlock);
+/// <param name="Biome">
+/// The regional surface biome and normalized base climate at the camera's horizontal block coordinate.
+/// This is <see langword="null"/> when the caller has no biome sampler for the world.
+/// </param>
+public readonly record struct DebugOverlay(Vector3 CameraPosition, DrawStats Stats, string? TargetBlock, BiomeSample? Biome = null);

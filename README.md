@@ -70,6 +70,9 @@ folder. It is compiled ReadyToRun for faster startup (not Native AOT).
 
 WASD move, Space jump (swim up, fly up), Shift sneak (swim down, fly down), double-tap W sprint, F toggle flight, N toggle noclip, mouse look, left button break, right button place, 1-9 / wheel hotbar, F3 debug overlay, Esc pause menu (Resume / Settings / Quit, frees the mouse; Esc also leaves Settings), F11 maximize.
 
+The F3 overlay shows the regional surface biome at your horizontal position, with temperature and moisture on a 0 to 1
+scale. The world seed determines these values even when you are underground or above water.
+
 The game starts on the world selection screen, where you can play, create, rename and delete worlds. A new world takes a
 name and a seed: a number, any text (the same text gives the same world), or nothing for a random one. **Quit** in the pause
 menu closes the game.

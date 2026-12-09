@@ -408,8 +408,9 @@ public sealed unsafe class RaylibRenderer : IRenderer, IDisposable
     /// <remarks>
     /// Draws two short bars centered on the screen when the HUD's crosshair is set, then the hotbar: each slot a dark box with
     /// a white border (thicker when selected), an inset picture of the block's texture and its count when above one. Draws the FPS counter,
-    /// camera position, chunks drawn / meshed, vertices drawn (in millions) and the targeted block's name, if any, when
-    /// <paramref name="debug"/> is set. When <paramref name="menu"/> is set, darkens the frame by its dim amount, then draws its
+    /// camera position, chunks drawn / meshed, and vertices drawn (in millions) when <paramref name="debug"/> is set. Includes
+    /// the targeted block's name and a line with biome, temperature, and moisture when supplied.
+    /// When <paramref name="menu"/> is set, darkens the frame by its dim amount, then draws its
     /// panels, each label and each button with its text centered, all in raylib's built-in pixel font. Button text and
     /// ordinary labels too wide for their bounds are drawn smaller, down to 10 pixels.
     /// </remarks>
@@ -434,6 +435,13 @@ public sealed unsafe class RaylibRenderer : IRenderer, IDisposable
             if (overlay.TargetBlock is { } target)
             {
                 Raylib_cs.Raylib.DrawText($"Looking at: {target}", 10, 82, 20, Color.White);
+            }
+
+            if (overlay.Biome is { } biome)
+            {
+                Raylib_cs.Raylib.DrawText(
+                    $"Biome {biome.Biome} | Temp {biome.Temperature:F2} | Moisture {biome.Moisture:F2}",
+                    10, overlay.TargetBlock is null ? 82 : 106, 20, Color.White);
             }
         }
 
